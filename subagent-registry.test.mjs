@@ -1,0 +1,205 @@
+/**
+ * Offline behavior tests for extensions/subagent-registry.ts.
+ *
+ * Loads the module through jiti with the same aliases as
+ * index.test.mjs. The run function is injected as a fake so no
+ * real pi is ever spawned: each launch records the AbortSignal it was handed
+ * and a promise the test settles by hand. Assertions are on observable
+ * behavior (status, release, wait results), not internals.
+ *
+ * Run from the simple-subagent directory:
+ *   node --test extensions/subagent-registry.test.mjs
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+
+const requirePi = createRequire(
+  "/pi/packages/coding-agent/dist/core/extensions/jiti-loader.js",
+);
+const { createJiti } = requirePi("jiti");
+const jiti = createJiti(import.meta.url, {
+  alias: {
+    "@earendil-works/pi-coding-agent": "/pi/packages/coding-agent/dist/index.js",
+    "@earendil-works/pi-ai": "/pi/packages/ai/dist/index.js",
+  },
+});
+
+const { createRegistry } = await jiti.import("./subagent-registry.ts");
+const { createParallelismGate } = await jiti.import("./subagent-parallelism.ts");
+
+// Lets settle hooks and gate drains run on real microtasks.
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+// A fake runSubagent: each call returns a promise the test settles by hand and
+// records the AbortSignal it was handed.
+function fakeRun() {
+  const calls = [];
+  const run = (prompt, cwd, childArgs, signal) => {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    calls.push({ prompt, cwd, childArgs, signal, promise, resolve, reject });
+    return promise;
+  };
+  return { run, calls };
+}
+
+const okResult = (text) => ({
+  content: [{ type: "text", text }],
+  details: { prompt: "", output: text, exitCode: 0, durationMs: 1, turns: 1 },
+});
+
+test("launch returns a handle before the child settles; settle marks done and releases", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  let released = 0;
+  const handle = registry.launch("p", "/cwd", [], () => released++, undefined, undefined);
+  assert.equal(handle.status(), "running", "the child starts running");
+  assert.equal(calls.length, 1, "the run function was called once");
+  assert.equal(released, 0, "the gate slot is held until settle");
+  calls[0].resolve(okResult("done"));
+  await flush();
+  assert.equal(handle.status(), "done", "a non-error result settles as done");
+  assert.equal(released, 1, "settle released the slot");
+});
+
+test("wait(id) returns the child's result once it settles", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined);
+  const result = okResult("the answer");
+  calls[0].resolve(result);
+  const waited = await registry.wait(handle.id);
+  assert.equal(waited, result, "wait returns the child's full result");
+});
+
+test("settle releases the gate slot and wakes a parked dispatch", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const gate = createParallelismGate(() => 1);
+  const { release } = await gate.acquire();
+  let parkedStarted = false;
+  const parked = gate.acquire().then((r) => {
+    parkedStarted = true;
+    r.release();
+  });
+  registry.launch("p", "/cwd", [], release, undefined, undefined);
+  await flush();
+  assert.equal(parkedStarted, false, "the second acquire parks at capacity 1");
+  calls[0].resolve(okResult("done"));
+  await parked;
+  assert.equal(parkedStarted, true, "settle released the slot and woke the parked acquire");
+});
+
+test("wait with no id returns the first child to finish", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const a = registry.launch("a", "/cwd", [], () => {}, undefined, undefined);
+  const b = registry.launch("b", "/cwd", [], () => {}, undefined, undefined);
+  const first = okResult("b wins");
+  calls[1].resolve(first);
+  const waited = await registry.wait(undefined);
+  assert.equal(waited, first, "wait-any returns the first finisher");
+  assert.notEqual(a.id, b.id, "ids are distinct");
+});
+
+test("wait with no id collects a child that finished before the wait arrived", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  registry.launch("a", "/cwd", [], () => {}, undefined, undefined);
+  const result = okResult("finished early");
+  calls[0].resolve(result);
+  await flush();
+  const waited = await registry.wait(undefined);
+  assert.equal(waited, result, "an id-less wait picks up an already-finished child");
+  const second = await registry.wait(undefined);
+  assert.equal(second.isError, true, "the finished child is collected once");
+});
+
+test("wait with no id hands each finisher out once across races", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  registry.launch("a", "/cwd", [], () => {}, undefined, undefined);
+  registry.launch("b", "/cwd", [], () => {}, undefined, undefined);
+  const first = okResult("b wins");
+  calls[1].resolve(first);
+  const waited = await registry.wait(undefined);
+  assert.equal(waited, first, "the race delivers the first finisher");
+  const secondResult = okResult("a finishes");
+  calls[0].resolve(secondResult);
+  await flush();
+  const second = await registry.wait(undefined);
+  assert.equal(second, secondResult, "the next wait collects the other finisher, not a repeat");
+});
+
+test("kill(id) aborts a running child and leaves a settled child alone", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const a = registry.launch("a", "/cwd", [], () => {}, undefined, undefined);
+  const b = registry.launch("b", "/cwd", [], () => {}, undefined, undefined);
+  calls[1].resolve(okResult("b done"));
+  await flush();
+  assert.equal(registry.kill(a.id), true, "a is killed");
+  assert.equal(calls[0].signal.aborted, true, "a's signal was aborted");
+  assert.equal(a.status(), "aborted", "a is marked aborted");
+  assert.equal(registry.kill(b.id), false, "a settled child is not killed");
+  assert.equal(registry.kill("nope"), false, "an unknown id is false");
+});
+
+test("killAll aborts every running child and marks them aborted", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const a = registry.launch("a", "/cwd", [], () => {}, undefined, undefined);
+  const b = registry.launch("b", "/cwd", [], () => {}, undefined, undefined);
+  registry.killAll();
+  assert.equal(a.status(), "aborted", "a is marked aborted");
+  assert.equal(b.status(), "aborted", "b is marked aborted");
+  assert.equal(calls[0].signal.aborted, true, "the child's signal was aborted");
+  assert.equal(calls[1].signal.aborted, true, "the second child's signal was aborted");
+});
+
+test("wait with an unknown id returns an error naming the live ids", async () => {
+  const { run } = fakeRun();
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined);
+  const r = await registry.wait("nope");
+  assert.equal(r.isError, true, "an unknown id is an error");
+  const text = r.content.map((p) => p.text).join("");
+  assert.ok(text.includes(handle.id), `error names the live id: ${text}`);
+});
+
+test("wait after settle collects the stored result once", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined);
+  const result = okResult("late answer");
+  calls[0].resolve(result);
+  await flush();
+  const waited = await registry.wait(handle.id);
+  assert.equal(waited, result, "a wait after settle collects the stored result");
+  const second = await registry.wait(handle.id);
+  assert.equal(second.isError, true, "the result is collected once");
+});
+
+test("wait with no id and no children returns an error", async () => {
+  const registry = createRegistry(fakeRun().run);
+  const r = await registry.wait(undefined);
+  assert.equal(r.isError, true, "no running children is an error");
+});
+
+test("aborting the wait signal unblocks wait without killing the child", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined);
+  const ctrl = new AbortController();
+  const waited = registry.wait(handle.id, ctrl.signal);
+  ctrl.abort();
+  await assert.rejects(waited, /aborted/, "the wait unblocks on abort");
+  assert.equal(calls[0].signal.aborted, false, "the child was not killed");
+  assert.equal(handle.status(), "running", "the child is still running");
+});

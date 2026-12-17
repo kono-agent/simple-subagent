@@ -1,0 +1,15 @@
+{
+  "name": "simple-subagent",
+  "version": "0.1.0",
+  "description": "Standalone subagent tool for pi: dispatch a nested pi process with a task prompt, foreground or background, behind a parallelism cap and model policy.",
+  "type": "module",
+  "keywords": ["pi-package", "subagent"],
+  "license": "MIT",
+  "pi": {
+    "extensions": ["./index.ts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

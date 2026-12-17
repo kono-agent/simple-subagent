@@ -1,0 +1,83 @@
+# simple-subagent
+
+A standalone [pi](https://github.com/earendil-works/pi) extension that adds a
+`subagent` tool: it dispatches a fresh, nested `pi` process that receives a
+task prompt and works autonomously until it is done. The subagent sees the
+working directory (including `AGENTS.md`) but not the parent conversation.
+
+Extracted from the pstack fork's governed extension; this package keeps the
+subagent tool, its background registry, the parallelism cap, and the model
+policy, and drops the rest of pstack (the `/loop` state machine, the package
+collision check, and the pstack-specific naming).
+
+## Install
+
+Add the package to pi's `packages` list in your settings, or load it from a
+project:
+
+```json
+{
+  "packages": ["path/to/simple-subagent"]
+}
+```
+
+## Tools
+
+### `subagent`
+
+Run a subagent. Parameters:
+
+| name | type | meaning |
+| --- | --- | --- |
+| `prompt` | string | Task for the subagent. |
+| `prompt_file` | string | Alternative to `prompt`: path of a file whose contents are the task prompt. |
+| `model` | string | Model for the subagent, e.g. `local-llm/qwen4-35b-a3b` or with a pinned thinking level `local-llm/qwen4-35b-a3b:xhigh`. Must be within the configured models; omitted means the session default. |
+| `thinking` | string | Thinking level for the subagent; must be a level the target model declares. Cannot be combined with a `:level` suffix in `model`. |
+| `tools` | string | Comma-separated tool allowlist for the child (e.g. `read,bash,edit,write`). `grep`/`find` are always stripped; omitted means the child's default tool set. |
+| `background` | boolean | True returns immediately with the child's id while it runs in the background; collect the result with `subagent_wait`. False or omitted blocks until the child finishes. |
+
+### `subagent_wait`
+
+Wait for a background subagent to finish and return its full result. Omit
+`id` to collect the first finished child, else wait for the first running
+child; pass `id` to wait for that one. Aborting the wait unblocks it without
+killing the child.
+
+### `subagent_kill`
+
+Kill a running background subagent by id. A settled child is not killed;
+collect it with `subagent_wait` instead.
+
+## Command
+
+`/parallel-subagents` sets how many subagents run at once (1 = sequential). It offers a
+current-session override and a persisted default (written to
+`<agent dir>/subagents.json`).
+
+## Governance
+
+- **Model policy.** `model` and `thinking` are validated against the agent
+  dir's `models.json` / `settings.json` before the child is spawned; a broken
+  config file fails closed with an actionable error naming the file.
+- **Parallelism cap.** A counting semaphore over the configured cap. The
+  parent occupies one slot while its turn is active; a dispatch that finds the
+  cap full makes the parent yield its slot to the child.
+- **Nested-pi guard.** A `pi -p` / `pi --print` run issued through `bash` is
+  blocked and pointed back at the `subagent` tool.
+
+## Test seams
+
+- `SIMPLE_SUBAGENT_AGENT_DIR` overrides the agent dir the governance reads
+  come from (defaults to pi's agent dir).
+- `SIMPLE_SUBAGENT_OFFLINE_NO_SPAWN` makes `execute()` refuse to spawn a
+  child, so the offline suite fails cleanly instead of running a real nested
+  pi.
+
+## Tests
+
+Offline, no real child is spawned. Run from this directory:
+
+```sh
+node --test index.test.mjs subagent-registry.test.mjs subagent-parallelism.test.mjs \
+  subagent-foreground.test.mjs child-run-footer.test.mjs abort-race.test.mjs lib.test.ts
+```
