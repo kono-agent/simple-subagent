@@ -56,11 +56,12 @@ const jiti = createJiti(import.meta.url, {
 
 const { createSubagentTool } = await jiti.import("./subagent-tool.ts");
 const { createParallelismGate } = await jiti.import("./subagent-parallelism.ts");
+const { createRegistry } = await jiti.import("./subagent-registry.ts");
 
 test("subagent: a foreground dispatch returns when the child finishes at cap 1", async () => {
 	const gate = createParallelismGate(() => 1);
 	gate.setParentActive(true);
-	const tool = createSubagentTool(gate, {});
+	const tool = createSubagentTool(gate, createRegistry());
 	const ctx = {
 		cwd: "/tmp",
 		hasUI: false,
@@ -81,5 +82,6 @@ test("subagent: a foreground dispatch returns when the child finishes at cap 1",
 	assert.match(result.content[0].text, /child done/, "the child's output is returned");
 	assert.equal(result.details.exitCode, 0, "the child exited 0");
 	assert.equal(result.details.sessionId, "sess-abc", "the child's session id is captured");
+	assert.ok(typeof result.details.id === "string" && result.details.id.length > 0, "the foreground result carries an id");
 	assert.equal(gate.used(), 1, "after release the parent holds its slot again");
 });

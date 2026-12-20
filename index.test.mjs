@@ -190,8 +190,8 @@ test("registers the subagent tool (cap enforced in-tool, exact six-property sche
   const props = Object.keys(subagent.parameters.properties ?? {});
   assert.deepEqual(
     [...props].sort(),
-    ["background", "model", "prompt", "prompt_file", "thinking", "tools"],
-    "schema has exactly the six properties",
+    ["background", "model", "prompt", "prompt_file", "resume", "thinking", "tools"],
+    "schema has exactly the seven properties",
   );
   assert.ok(!props.includes("timeout"), "no timeout property");
 
@@ -557,4 +557,29 @@ test("subagent: a non-reasoning model declares only off", async () => {
     textOf(reject).includes("Available levels: off"),
     textOf(reject),
   );
+});
+// --- resume argument ------------------------------------------------------------
+
+test("subagent: resume combined with model or tools errors before spawning", async () => {
+  makeAgentDir();
+  const { tools } = await loadFresh();
+  const subagent = tools.find((t) => t.name === "subagent");
+  const r = await subagent.execute(
+    "c1",
+    { prompt: "go", resume: "sub-1", model: "local-llm/qwen4-35b-a3b" },
+    undefined,
+    undefined,
+    makeCtx(),
+  );
+  assert.equal(r.isError, true, "resume + model must error");
+  assert.match(textOf(r), /resume/);
+});
+
+test("subagent: resume of an unknown id errors naming the live ids", async () => {
+  makeAgentDir();
+  const { tools } = await loadFresh();
+  const subagent = tools.find((t) => t.name === "subagent");
+  const r = await subagent.execute("c1", { prompt: "go", resume: "nope" }, undefined, undefined, makeCtx());
+  assert.equal(r.isError, true, "unknown resume id must error");
+  assert.match(textOf(r), /No subagent/);
 });

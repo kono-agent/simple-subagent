@@ -12,7 +12,7 @@ import {
 	validateModel,
 } from "./lib.ts";
 import { readAgentConfig, sessionScope } from "./agent-config.ts";
-import { notSpawnedDetails, runSubagent, abortRace } from "./child-run.ts";
+import { notSpawnedDetails, abortRace } from "./child-run.ts";
 import type { ParallelismGate } from "./subagent-parallelism.ts";
 import type { SubagentRegistry } from "./subagent-registry.ts";
 
@@ -60,6 +60,12 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 						"True returns immediately with the child's id while it runs in the background; collect the result with subagent_wait. False or omitted blocks until the child finishes.",
 				}),
 			),
+			resume: Type.Optional(
+				Type.String({
+					description:
+						"Resume a stopped subagent by id: relaunches it with its pi session reopened, so it continues with its full history. The prompt is the follow-up task. Cannot be combined with model, thinking, or tools; the resumed child reuses its original configuration.",
+				}),
+			),
 		}),
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
@@ -73,6 +79,50 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 			}
 			if (!prompt.trim()) {
 				throw new Error("Provide either `prompt` or `prompt_file`.");
+			}
+
+			if (params.resume) {
+				if (params.model || params.thinking || params.tools) {
+					return {
+						content: [
+							{
+								type: "text",
+								text: "resume cannot be combined with model, thinking, or tools: the resumed child reuses its original configuration.",
+							},
+						],
+						details: notSpawnedDetails(prompt),
+						isError: true,
+					};
+				}
+				const { release, resume: gateResume } = await gate.acquire();
+				let handle;
+				try {
+					handle = registry.resume(params.resume, prompt, release, onUpdate, ctx);
+				} catch (err) {
+					release();
+					return {
+						content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+						details: notSpawnedDetails(prompt),
+						isError: true,
+					};
+				}
+				if (params.background) {
+					if (await abortRace(signal, gateResume)) {
+						registry.kill(handle.id);
+						throw new Error("Subagent aborted: the turn was cancelled and the background subagent was killed.");
+					}
+					return {
+						content: [
+							{
+								type: "text",
+								text: `Subagent ${handle.id} resumed in the background. Use subagent_wait to collect its result.`,
+							},
+						],
+						details: { ...notSpawnedDetails(prompt), id: handle.id, running: true },
+					};
+				}
+				const result = await handle.result;
+				return { ...result, details: { ...result.details, id: handle.id } };
 			}
 
 			let childModel: string | undefined;
@@ -197,11 +247,15 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 				};
 			}
 			const { release } = await gate.acquire();
-			try {
-				return await runSubagent(prompt, cwd, childArgs, signal, onUpdate, ctx);
-			} finally {
-				release();
+			// Foreground dispatches go through the registry too, so every dispatch
+			// carries an id and the result stays resumable in-session.
+			const handle = registry.launch(prompt, cwd, childArgs, release, onUpdate, ctx);
+			if (signal) {
+				if (signal.aborted) registry.kill(handle.id);
+				else signal.addEventListener("abort", () => registry.kill(handle.id), { once: true });
 			}
+			const result = await handle.result;
+			return { ...result, details: { ...result.details, id: handle.id } };
 		},
 	});
 }

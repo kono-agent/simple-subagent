@@ -35,6 +35,7 @@ Run a subagent. Parameters:
 | `thinking` | string | Thinking level for the subagent; must be a level the target model declares. Cannot be combined with a `:level` suffix in `model`. |
 | `tools` | string | Comma-separated tool allowlist for the child (e.g. `read,bash,edit,write`). `grep`/`find` are always stripped; omitted means the child's default tool set. |
 | `background` | boolean | True returns immediately with the child's id while it runs in the background; collect the result with `subagent_wait`. False or omitted blocks until the child finishes. |
+| `resume` | string | Resume a stopped subagent by id: relaunches it with its pi session reopened, so it continues with its full history. The prompt is the follow-up task. Cannot be combined with `model`/`thinking`/`tools`; the resumed child reuses its original configuration. Works after a pi restart: dispatch ids persist as session custom entries. |
 
 ### `subagent_wait`
 
