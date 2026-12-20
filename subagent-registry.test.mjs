@@ -321,3 +321,20 @@ test("hydrate replaces the persisted map (per-session decision)", async () => {
   assert.throws(() => registry.resume("a", "x", () => {}, undefined, undefined), /No subagent/);
   assert.doesNotThrow(() => registry.resume("b", "x", () => {}, undefined, undefined));
 });
+
+test("launch wires the run's session id into the entry without opts", async () => {
+  const calls = [];
+  const run = (prompt, cwd, childArgs, signal, onUpdate, ctx, onSessionId) => {
+    let resolve;
+    const promise = new Promise((r) => (resolve = r));
+    calls.push({ childArgs, promise, resolve });
+    onSessionId?.("sess-wired");
+    return promise;
+  };
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined);
+  calls[0].resolve(okResult("done"));
+  await flush();
+  const resumed = registry.resume(handle.id, "more", () => {}, undefined, undefined);
+  assert.deepEqual(calls[1].childArgs, ["--session", "sess-wired"], "the entry carries the session id the run reported");
+});

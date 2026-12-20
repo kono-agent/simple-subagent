@@ -195,12 +195,10 @@ export function createRegistry(
 			entry.controller.signal,
 			onUpdate,
 			ctx,
-			onSessionId
-				? (sid) => {
-						entry.sessionId = sid;
-						onSessionId(sid);
-					}
-				: undefined,
+			(sid) => {
+				entry.sessionId = sid;
+				onSessionId?.(sid);
+			},
 		);
 		entry.result.then(
 			(r) => {
