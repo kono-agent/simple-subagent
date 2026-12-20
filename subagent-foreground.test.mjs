@@ -85,3 +85,31 @@ test("subagent: a foreground dispatch returns when the child finishes at cap 1",
 	assert.ok(typeof result.details.id === "string" && result.details.id.length > 0, "the foreground result carries an id");
 	assert.equal(gate.used(), 1, "after release the parent holds its slot again");
 });
+test("subagent: a foreground resume wires abort to kill", async () => {
+	const gate = createParallelismGate(() => 1);
+	gate.setParentActive(true);
+	const killed = [];
+	const fakeReg = {
+		has: () => true,
+		resumableIds: () => [],
+		resume: () => ({
+			id: "sub-1",
+			result: new Promise((r) => setTimeout(() => r({ content: [{ type: "text", text: "x" }], details: {} }), 50)),
+		}),
+		kill: (id) => killed.push(id),
+		list: () => [],
+	};
+	const tool = createSubagentTool(gate, fakeReg);
+	const ctrl = new AbortController();
+	const p = tool.execute("c1", { prompt: "go", resume: "sub-1" }, ctrl.signal, undefined, {
+		cwd: "/tmp",
+		hasUI: false,
+		mode: "json",
+		isIdle: () => true,
+		isProjectTrusted: () => true,
+		ui: { notify: () => {}, setStatus: () => {} },
+	});
+	ctrl.abort();
+	await p;
+	assert.deepEqual(killed, ["sub-1"], "abort kills the resumed child");
+});

@@ -270,3 +270,54 @@ test("onEntry fires at launch and at settle with the run record", async () => {
   assert.equal(records.length, 2, "settle fires an updated record");
   assert.equal(records[1].status, "done");
 });
+
+test("resume from a hydrated record uses the original cwd and childArgs with one --session", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  registry.hydrate([{ id: "sub-9", sessionId: "sess-9", cwd: "/elsewhere", childArgs: ["--tools", "read"], status: "done", startedAt: 1 }]);
+  const handle = registry.resume("sub-9", "more", () => {}, undefined, undefined);
+  assert.equal(calls[0].cwd, "/elsewhere", "the hydrated cwd is used");
+  assert.deepEqual(calls[0].childArgs, ["--session", "sess-9", "--tools", "read"], "one --session over the original args");
+  calls[0].resolve(okResult("second"));
+  await flush();
+  const again = registry.resume("sub-9", "more2", () => {}, undefined, undefined);
+  assert.deepEqual(calls[1].childArgs, ["--session", "sess-9", "--tools", "read"], "no duplicate --session on a second resume");
+  assert.equal(again.id, "sub-9", "the id is reused");
+});
+
+test("resume of a hydrated record with no session id errors cleanly", async () => {
+  const registry = createRegistry(fakeRun().run);
+  registry.hydrate([{ id: "sub-9", cwd: "/c", childArgs: [], status: "done", startedAt: 1 }]);
+  assert.throws(() => registry.resume("sub-9", "more", () => {}, undefined, undefined), /no session id/);
+});
+
+test("unknown-id resume error names rehydrated ids too", async () => {
+  const registry = createRegistry(fakeRun().run);
+  registry.hydrate([{ id: "sub-9", sessionId: "s", cwd: "/c", childArgs: [], status: "done", startedAt: 1 }]);
+  assert.throws(() => registry.resume("nope", "more", () => {}, undefined, undefined), /sub-9/);
+});
+
+test("a live resume's settle fires an updated onEntry record", async () => {
+  const { run, calls } = fakeRun();
+  const records = [];
+  const registry = createRegistry(run, { onEntry: (r) => records.push(r) });
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined);
+  registry.setSessionId(handle.id, "sess-1");
+  calls[0].resolve(okResult("first"));
+  await flush();
+  registry.resume(handle.id, "more", () => {}, undefined, undefined);
+  calls[1].resolve(okResult("second"));
+  await flush();
+  const last = records[records.length - 1];
+  assert.equal(last.status, "done", "the resumed run's settle record is done");
+  assert.equal(last.id, handle.id);
+});
+
+test("hydrate replaces the persisted map (per-session decision)", async () => {
+  const { run } = fakeRun();
+  const registry = createRegistry(run);
+  registry.hydrate([{ id: "a", sessionId: "s1", cwd: "/c", childArgs: [], status: "done", startedAt: 1 }]);
+  registry.hydrate([{ id: "b", sessionId: "s2", cwd: "/c", childArgs: [], status: "done", startedAt: 2 }]);
+  assert.throws(() => registry.resume("a", "x", () => {}, undefined, undefined), /No subagent/);
+  assert.doesNotThrow(() => registry.resume("b", "x", () => {}, undefined, undefined));
+});

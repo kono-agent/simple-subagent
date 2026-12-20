@@ -27,7 +27,7 @@ export interface ChildHandle {
  *  custom entries by index.ts). */
 export interface ResumeRecord {
 	id: string;
-	sessionId: string;
+	sessionId?: string;
 	cwd: string;
 	childArgs: string[];
 	status: string;
@@ -80,6 +80,8 @@ export interface SubagentRegistry {
 	setSessionId(id: string, sessionId: string): void;
 	/** True when the id is live or rehydrated (resumable). */
 	has(id: string): boolean;
+	/** Live and rehydrated ids, for error hints. */
+	resumableIds(): string[];
 	/** Store rehydrated records for post-restart resume. */
 	hydrate(records: ResumeRecord[]): void;
 	get(id: string): ChildHandle | undefined;
@@ -162,6 +164,7 @@ export function createRegistry(
 		};
 		entry.handle = handle;
 		live.set(id, entry);
+		const runArgs = sessionId ? ["--session", sessionId, ...childArgs] : childArgs;
 		opts.onEntry?.({
 			id,
 			sessionId,
@@ -188,7 +191,7 @@ export function createRegistry(
 		entry.result = run(
 			prompt,
 			cwd,
-			childArgs,
+			runArgs,
 			entry.controller.signal,
 			onUpdate,
 			ctx,
@@ -266,6 +269,14 @@ export function createRegistry(
 			const settle = () => {
 				release();
 				entry.settled = true;
+				opts.onEntry?.({
+					id,
+					sessionId: entry.sessionId,
+					cwd: entry.cwd,
+					childArgs: entry.childArgs,
+					status: entry.status,
+					startedAt: entry.startedAt,
+				});
 			};
 			entry.result = run(prompt, entry.cwd, childArgs, entry.controller.signal, onUpdate, ctx);
 			entry.result.then(
@@ -282,20 +293,21 @@ export function createRegistry(
 		}
 		const record = persisted.get(id);
 		if (record) {
+			if (!record.sessionId) {
+				throw new Error(`Subagent '${id}' has no session id; it cannot be resumed.`);
+			}
 			return arm(
 				id,
 				prompt,
 				record.cwd,
-				["--session", record.sessionId, ...record.childArgs],
+				record.childArgs,
 				record.sessionId,
 				release,
 				onUpdate,
 				ctx,
 			).handle;
 		}
-		const ids = list()
-			.map((h) => h.id)
-			.join(", ");
+		const ids = resumableIds().join(", ");
 		throw new Error(`No subagent '${id}'. Live ids: ${ids || "(none)"}.`);
 	}
 
@@ -307,8 +319,11 @@ export function createRegistry(
 	};
 
 	const hydrate = (records: ResumeRecord[]): void => {
+		persisted.clear();
 		for (const record of records) persisted.set(record.id, record);
 	};
+
+	const resumableIds = (): string[] => [...live.keys(), ...persisted.keys()];
 
 	const get = (id: string): ChildHandle | undefined => live.get(id)?.handle;
 	const list = (): ChildHandle[] => [...live.values()].map((e) => e.handle);
@@ -405,5 +420,5 @@ export function createRegistry(
 		}
 	}
 
-	return { launch, resume, setSessionId, hydrate, has, get, list, wait, kill, killAll };
+	return { launch, resume, setSessionId, hydrate, has, resumableIds, get, list, wait, kill, killAll };
 }

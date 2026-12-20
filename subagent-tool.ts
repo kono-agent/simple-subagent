@@ -95,9 +95,7 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 					};
 				}
 				if (!registry.has(params.resume)) {
-					const ids = registry.list()
-						.map((h) => h.id)
-						.join(", ");
+					const ids = registry.resumableIds().join(", ");
 					return {
 						content: [
 							{ type: "text", text: `No subagent '${params.resume}'. Live ids: ${ids || "(none)"}.` },
@@ -145,6 +143,7 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 						details: { ...notSpawnedDetails(prompt), id: handle.id, running: true },
 					};
 				}
+				killOnAbort(signal, handle.id, registry);
 				const result = await handle.result;
 				return { ...result, details: { ...result.details, id: handle.id } };
 			}
@@ -274,14 +273,23 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 			// Foreground dispatches go through the registry too, so every dispatch
 			// carries an id and the result stays resumable in-session.
 			const handle = registry.launch(prompt, cwd, childArgs, release, onUpdate, ctx);
-			if (signal) {
-				if (signal.aborted) registry.kill(handle.id);
-				else signal.addEventListener("abort", () => registry.kill(handle.id), { once: true });
-			}
+			killOnAbort(signal, handle.id, registry);
 			const result = await handle.result;
 			return { ...result, details: { ...result.details, id: handle.id } };
 		},
 	});
+}
+
+/** Wires a turn's abort signal to kill a foreground child, so Esc ends the
+ *  run instead of leaving it invisible. */
+function killOnAbort(
+	signal: AbortSignal | undefined,
+	id: string,
+	registry: SubagentRegistry,
+): void {
+	if (!signal) return;
+	if (signal.aborted) registry.kill(id);
+	else signal.addEventListener("abort", () => registry.kill(id), { once: true });
 }
 
 export function createSubagentWaitTool(registry: SubagentRegistry) {
