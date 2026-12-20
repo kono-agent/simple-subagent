@@ -57,11 +57,12 @@ const jiti = createJiti(import.meta.url, {
 const { createSubagentTool } = await jiti.import("./subagent-tool.ts");
 const { createParallelismGate } = await jiti.import("./subagent-parallelism.ts");
 const { createRegistry } = await jiti.import("./subagent-registry.ts");
+const { createDispatchMode } = await jiti.import("./dispatch-mode.ts");
 
 test("subagent: a foreground dispatch returns when the child finishes at cap 1", async () => {
 	const gate = createParallelismGate(() => 1);
 	gate.setParentActive(true);
-	const tool = createSubagentTool(gate, createRegistry());
+	const tool = createSubagentTool(gate, createRegistry(), createDispatchMode());
 	const ctx = {
 		cwd: "/tmp",
 		hasUI: false,
@@ -99,7 +100,7 @@ test("subagent: a foreground resume wires abort to kill", async () => {
 		kill: (id) => killed.push(id),
 		list: () => [],
 	};
-	const tool = createSubagentTool(gate, fakeReg);
+	const tool = createSubagentTool(gate, fakeReg, createDispatchMode());
 	const ctrl = new AbortController();
 	const p = tool.execute("c1", { prompt: "go", resume: "sub-1" }, ctrl.signal, undefined, {
 		cwd: "/tmp",
@@ -112,4 +113,83 @@ test("subagent: a foreground resume wires abort to kill", async () => {
 	ctrl.abort();
 	await p;
 	assert.deepEqual(killed, ["sub-1"], "abort kills the resumed child");
+});
+
+const makeCtx = () => ({
+	cwd: "/tmp",
+	hasUI: false,
+	mode: "json",
+	isIdle: () => true,
+	isProjectTrusted: () => true,
+	ui: { notify: () => {}, setStatus: () => {} },
+});
+
+test("subagent: omitted background follows the session dispatch mode", async () => {
+	const gate = createParallelismGate(() => 1);
+	gate.setParentActive(true);
+	const registry = createRegistry();
+	const mode = createDispatchMode();
+	mode.set(true);
+	const tool = createSubagentTool(gate, registry, mode);
+
+	const ack = await tool.execute("call-1", { prompt: "say hi" }, undefined, undefined, makeCtx());
+	assert.match(ack.content[0].text, /running in the background/, "the ack names the background run");
+	assert.equal(ack.details.running, true, "the ack marks the child running");
+	assert.ok(typeof ack.details.id === "string" && ack.details.id.length > 0, "the ack carries an id");
+
+	const result = await registry.wait(ack.details.id);
+	assert.match(result.content[0].text, /child done/, "the child's output is collectible");
+});
+
+test("subagent: explicit background false overrides a background default", async () => {
+	const gate = createParallelismGate(() => 1);
+	gate.setParentActive(true);
+	const mode = createDispatchMode();
+	mode.set(true);
+	const tool = createSubagentTool(gate, createRegistry(), mode);
+
+	const result = await tool.execute(
+		"call-2",
+		{ prompt: "say hi", background: false },
+		undefined,
+		undefined,
+		makeCtx(),
+	);
+	assert.match(result.content[0].text, /child done/, "the explicit false blocks for the result");
+	assert.ok(typeof result.details.id === "string" && result.details.id.length > 0, "the foreground result carries an id");
+});
+
+test("subagent: explicit background true with no session mode returns the ack", async () => {
+	const gate = createParallelismGate(() => 1);
+	gate.setParentActive(true);
+	const registry = createRegistry();
+	const tool = createSubagentTool(gate, registry, createDispatchMode());
+
+	const ack = await tool.execute("call-3", { prompt: "say hi", background: true }, undefined, undefined, makeCtx());
+	assert.match(ack.content[0].text, /running in the background/, "the explicit true returns the ack");
+	assert.equal(ack.details.running, true);
+	registry.kill(ack.details.id);
+});
+
+test("subagent: resume with omitted background follows the session mode", async () => {
+	// Cap 2 so the dispatch is admitted without yielding: the fake registry
+	// never releases the gate, and the mode fallback is what's under test.
+	const gate = createParallelismGate(() => 2);
+	gate.setParentActive(true);
+	const mode = createDispatchMode();
+	mode.set(true);
+	const fakeReg = {
+		has: () => true,
+		resumableIds: () => [],
+		resume: () => ({
+			id: "sub-1",
+			result: new Promise((r) => setTimeout(() => r({ content: [{ type: "text", text: "x" }], details: {} }), 50)),
+		}),
+		kill: () => {},
+		list: () => [],
+	};
+	const tool = createSubagentTool(gate, fakeReg, mode);
+
+	const ack = await tool.execute("c2", { prompt: "go", resume: "sub-1" }, undefined, undefined, makeCtx());
+	assert.match(ack.content[0].text, /resumed in the background/, "the resume follows the background default");
 });

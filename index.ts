@@ -26,11 +26,13 @@ import {
 	effectiveParallelism,
 } from "./subagent-parallelism.ts";
 import { createRegistry, type ResumeRecord } from "./subagent-registry.ts";
+import { createDispatchMode } from "./dispatch-mode.ts";
 import { runSubagent } from "./child-run.ts";
 import { createSubagentsCommand } from "./subagents-command.ts";
 
 export default function simpleSubagent(pi: ExtensionAPI): void {
 	const sessionCap = createSessionCap();
+	const dispatchMode = createDispatchMode();
 	const registry = createRegistry(runSubagent, {
 		onEntry: (record) => pi.appendEntry("simple-subagent", record),
 	});
@@ -46,7 +48,7 @@ export default function simpleSubagent(pi: ExtensionAPI): void {
 		if (event.aborted) registry.killAll();
 	});
 
-	pi.registerTool(createSubagentTool(gate, registry));
+	pi.registerTool(createSubagentTool(gate, registry, dispatchMode));
 	pi.registerTool(createSubagentWaitTool(registry));
 	pi.registerTool(createSubagentKillTool(registry));
 	pi.registerCommand("parallel-subagents", createSubagentsCommand(gate, sessionCap));

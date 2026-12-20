@@ -15,8 +15,9 @@ import { readAgentConfig, sessionScope } from "./agent-config.ts";
 import { notSpawnedDetails, abortRace } from "./child-run.ts";
 import type { ParallelismGate } from "./subagent-parallelism.ts";
 import type { SubagentRegistry } from "./subagent-registry.ts";
+import type { DispatchMode } from "./dispatch-mode.ts";
 
-export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegistry) {
+export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegistry, dispatchMode: DispatchMode) {
 	return defineTool({
 		name: "subagent",
 		label: "Subagent",
@@ -57,7 +58,7 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 			background: Type.Optional(
 				Type.Boolean({
 					description:
-						"True returns immediately with the child's id while it runs in the background; collect the result with subagent_wait. False or omitted blocks until the child finishes.",
+						"True returns immediately with the child's id while it runs in the background; collect the result with subagent_wait. False blocks until the child finishes; omitted follows the session default (foreground unless /parallel-subagents toggled it).",
 				}),
 			),
 			resume: Type.Optional(
@@ -69,6 +70,9 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 		}),
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
+			// An explicit background argument always wins; omitted follows the
+			// session dispatch mode, which defaults to foreground.
+			const background = params.background ?? dispatchMode.get() ?? false;
 			let prompt = params.prompt?.trim() ?? "";
 			if (!prompt && params.prompt_file) {
 				try {
@@ -128,7 +132,7 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 						isError: true,
 					};
 				}
-				if (params.background) {
+				if (background) {
 					if (await abortRace(signal, gateResume)) {
 						registry.kill(handle.id);
 						throw new Error("Subagent aborted: the turn was cancelled and the background subagent was killed.");
@@ -249,7 +253,7 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 				};
 			}
 			const cwd = ctx?.cwd ?? process.cwd();
-			if (params.background) {
+			if (background) {
 				const { release, resume } = await gate.acquire();
 				const handle = registry.launch(prompt, cwd, childArgs, release, onUpdate, ctx);
 				// The gate pause must not outlive a cancellation: race the resume
