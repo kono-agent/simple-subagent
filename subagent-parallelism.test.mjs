@@ -376,3 +376,12 @@ test("command: without a UI, notifies the dispatch mode", async () => {
     `notifies the dispatch mode; got: ${JSON.stringify(h.notes)}`,
   );
 });
+
+test("command: the description mentions the dispatch-mode toggle", () => {
+  const h = makeCommandHarness();
+  assert.match(
+    h.command.description,
+    /dispatch mode/i,
+    `the user-visible description names the toggle; got: ${h.command.description}`,
+  );
+});

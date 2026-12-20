@@ -193,3 +193,24 @@ test("subagent: resume with omitted background follows the session mode", async 
 	const ack = await tool.execute("c2", { prompt: "go", resume: "sub-1" }, undefined, undefined, makeCtx());
 	assert.match(ack.content[0].text, /resumed in the background/, "the resume follows the background default");
 });
+
+test("subagent: resume with explicit background false overrides a background default", async () => {
+	const gate = createParallelismGate(() => 2);
+	gate.setParentActive(true);
+	const mode = createDispatchMode();
+	mode.set(true);
+	const fakeReg = {
+		has: () => true,
+		resumableIds: () => [],
+		resume: () => ({
+			id: "sub-1",
+			result: new Promise((r) => setTimeout(() => r({ content: [{ type: "text", text: "x" }], details: {} }), 50)),
+		}),
+		kill: () => {},
+		list: () => [],
+	};
+	const tool = createSubagentTool(gate, fakeReg, mode);
+
+	const result = await tool.execute("c3", { prompt: "go", resume: "sub-1", background: false }, undefined, undefined, makeCtx());
+	assert.equal(result.content[0].text, "x", "the explicit false blocks for the resumed result");
+});

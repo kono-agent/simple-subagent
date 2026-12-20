@@ -14,7 +14,7 @@ import type { DispatchMode } from "./dispatch-mode.ts";
 
 export function createSubagentsCommand(gate: ParallelismGate, sessionCap: SessionCap, dispatchMode: DispatchMode) {
 	return {
-		description: "Set how many subagents run at once (1 = sequential).",
+		description: "Set subagent parallelism and the session's default dispatch mode.",
 		async handler(_args: string, ctx: ExtensionCommandContext): Promise<void> {
 			const effective = effectiveParallelism(sessionCap);
 			const persisted = readParallelism();
