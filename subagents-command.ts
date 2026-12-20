@@ -10,21 +10,36 @@ import {
 	type ParallelismGate,
 	type SessionCap,
 } from "./subagent-parallelism.ts";
+import type { DispatchMode } from "./dispatch-mode.ts";
 
-export function createSubagentsCommand(gate: ParallelismGate, sessionCap: SessionCap) {
+export function createSubagentsCommand(gate: ParallelismGate, sessionCap: SessionCap, dispatchMode: DispatchMode) {
 	return {
 		description: "Set how many subagents run at once (1 = sequential).",
 		async handler(_args: string, ctx: ExtensionCommandContext): Promise<void> {
 			const effective = effectiveParallelism(sessionCap);
 			const persisted = readParallelism();
+			const currentMode = dispatchMode.get() ?? false;
 			if (!ctx.hasUI) {
-				ctx.ui.notify(`Subagents run ${effective} at a time.`, "info");
+				ctx.ui.notify(
+					`Subagents run ${effective} at a time; dispatches default to ${currentMode ? "background" : "foreground"}.`,
+					"info",
+				);
 				return;
 			}
 			const currentLabel = `Set current-session parallel agents (current ${effective})`;
 			const defaultLabel = `Set default parallel agents (current ${persisted})`;
-			const choice = await ctx.ui.select("Subagent parallelism:", [currentLabel, defaultLabel]);
+			const modeLabel = `Default dispatch mode (current: ${currentMode ? "background" : "foreground"})`;
+			const choice = await ctx.ui.select("Subagent parallelism:", [currentLabel, defaultLabel, modeLabel]);
 			if (choice === undefined) return;
+			if (choice === modeLabel) {
+				const next = !currentMode;
+				dispatchMode.set(next);
+				ctx.ui.notify(
+					`Subagent dispatches now default to ${next ? "background" : "foreground"}.`,
+					"info",
+				);
+				return;
+			}
 			if (choice === currentLabel) {
 				const input = await ctx.ui.input(
 					"Current-session parallels (integer >= 1):",

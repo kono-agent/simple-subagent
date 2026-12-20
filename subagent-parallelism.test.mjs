@@ -38,6 +38,7 @@ const {
   createParallelismGate,
 } = await jiti.import("./subagent-parallelism.ts");
 const { createSubagentsCommand } = await jiti.import("./subagents-command.ts");
+const { createDispatchMode } = await jiti.import("./dispatch-mode.ts");
 
 // --- fixtures ----------------------------------------------------------------
 
@@ -252,8 +253,9 @@ function makeCommandHarness() {
   const notes = [];
   const calls = { select: [], input: [] };
   const sessionCap = createSessionCap();
+  const dispatchMode = createDispatchMode();
   const gate = createParallelismGate(() => effectiveParallelism(sessionCap));
-  return { notes, calls, gate, sessionCap, command: createSubagentsCommand(gate, sessionCap) };
+  return { notes, calls, gate, sessionCap, dispatchMode, command: createSubagentsCommand(gate, sessionCap, dispatchMode) };
 }
 
 test("command: item 2 with input '3' writes 3 and notifies the new value", async () => {
@@ -345,4 +347,32 @@ test("command: without a UI, notifies the current value and touches nothing", as
   assert.equal(h.calls.select.length, 0, "no select without a UI");
   assert.equal(h.calls.input.length, 0, "no input without a UI");
   assert.equal(readParallelism(), 2, "nothing written");
+});
+
+test("command: item 3 toggles the dispatch mode, writes no file, and opens no input", async () => {
+  const dir = makeAgentDir();
+  const h = makeCommandHarness();
+  const ctx = makeCommandCtx({ hasUI: true, selectIndex: 2, inputValue: "x", ...h });
+  await h.command.handler("", ctx);
+  assert.equal(h.dispatchMode.get(), true, "the first toggle sets background");
+  assert.ok(
+    h.notes.some((n) => n.level !== "error" && n.message.includes("background")),
+    `notifies the new mode; got: ${JSON.stringify(h.notes)}`,
+  );
+  assert.equal(h.calls.input.length, 0, "the toggle opens no input");
+  assert.ok(!fs.existsSync(path.join(dir, "subagents.json")), "the toggle writes no file");
+  const ctx2 = makeCommandCtx({ hasUI: true, selectIndex: 2, inputValue: "x", ...h });
+  await h.command.handler("", ctx2);
+  assert.equal(h.dispatchMode.get(), false, "the second toggle returns to foreground");
+});
+
+test("command: without a UI, notifies the dispatch mode", async () => {
+  makeAgentDir();
+  const h = makeCommandHarness();
+  const ctx = makeCommandCtx({ hasUI: false, selectIndex: 0, inputValue: "3", ...h });
+  await h.command.handler("", ctx);
+  assert.ok(
+    h.notes.some((n) => n.message.includes("foreground")),
+    `notifies the dispatch mode; got: ${JSON.stringify(h.notes)}`,
+  );
 });

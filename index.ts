@@ -51,7 +51,7 @@ export default function simpleSubagent(pi: ExtensionAPI): void {
 	pi.registerTool(createSubagentTool(gate, registry, dispatchMode));
 	pi.registerTool(createSubagentWaitTool(registry));
 	pi.registerTool(createSubagentKillTool(registry));
-	pi.registerCommand("parallel-subagents", createSubagentsCommand(gate, sessionCap));
+	pi.registerCommand("parallel-subagents", createSubagentsCommand(gate, sessionCap, dispatchMode));
 
 	pi.on("tool_call", nestedPiGuard);
 
