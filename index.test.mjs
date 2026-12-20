@@ -141,14 +141,16 @@ function makeAgentDir({ packages = [], enabledModels = ["local-llm/*"] } = {}) {
 
 function makeFakePi() {
   const registered = { tools: [], commands: [], handlers: {} };
+  const entries = [];
   const fakePi = {
     registerTool: (tool) => registered.tools.push(tool),
     registerCommand: (name, options) => registered.commands.push({ name, ...options }),
     on: (event, handler) => {
       registered.handlers[event] = handler;
     },
+    appendEntry: (customType, data) => entries.push({ customType, data }),
   };
-  return { fakePi, registered };
+  return { fakePi, registered, entries };
 }
 
 // Loads the extension fresh (new factory invocation -> fresh closure state)
@@ -207,7 +209,7 @@ test("registers the subagent tool (cap enforced in-tool, exact six-property sche
     commands.some((c) => c.name === "parallel-subagents"),
     "parallel-subagents command registered",
   );
-  for (const event of ["agent_start", "agent_settled", "tool_call", "session_shutdown"]) {
+  for (const event of ["agent_start", "agent_settled", "tool_call", "session_shutdown", "session_start"]) {
     assert.equal(typeof handlers[event], "function", `${event} handler registered`);
   }
 });
@@ -582,4 +584,24 @@ test("subagent: resume of an unknown id errors naming the live ids", async () =>
   const r = await subagent.execute("c1", { prompt: "go", resume: "nope" }, undefined, undefined, makeCtx());
   assert.equal(r.isError, true, "unknown resume id must error");
   assert.match(textOf(r), /No subagent/);
+});
+
+test("subagent: session_start rehydrates resume records from session custom entries", async () => {
+  makeAgentDir();
+  const { tools, handlers } = await loadFresh();
+  const subagent = tools.find((t) => t.name === "subagent");
+  handlers.session_start({}, {
+    sessionManager: {
+      getBranch: () => [
+        {
+          type: "custom",
+          customType: "simple-subagent",
+          data: { id: "sub-9", sessionId: "sess-9", cwd: "/cwd", childArgs: [], status: "done", startedAt: 1 },
+        },
+      ],
+    },
+  });
+  const r = await subagent.execute("c1", { prompt: "go", resume: "sub-9" }, undefined, undefined, makeCtx());
+  assert.ok(!textOf(r).includes("No subagent"), `rehydrated id must resolve: ${textOf(r)}`);
+  assert.match(textOf(r), /spawn refused/, "the resumed run reaches the offline spawn guard");
 });

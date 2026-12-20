@@ -25,12 +25,15 @@ import {
 	createSessionCap,
 	effectiveParallelism,
 } from "./subagent-parallelism.ts";
-import { createRegistry } from "./subagent-registry.ts";
+import { createRegistry, type ResumeRecord } from "./subagent-registry.ts";
+import { runSubagent } from "./child-run.ts";
 import { createSubagentsCommand } from "./subagents-command.ts";
 
 export default function simpleSubagent(pi: ExtensionAPI): void {
 	const sessionCap = createSessionCap();
-	const registry = createRegistry();
+	const registry = createRegistry(runSubagent, {
+		onEntry: (record) => pi.appendEntry("simple-subagent", record),
+	});
 	// The cap counts the parent as one slot; a dispatch that finds the cap
 	// full makes the parent yield its slot to the child.
 	const gate = createParallelismGate(() => effectiveParallelism(sessionCap));
@@ -52,5 +55,17 @@ export default function simpleSubagent(pi: ExtensionAPI): void {
 
 	pi.on("session_shutdown", () => {
 		registry.killAll();
+	});
+
+	// Rehydrate resume records from the session's custom entries so resume
+	// works after a pi restart. Latest entry per id wins (branch order).
+	pi.on("session_start", (_event, ctx) => {
+		const records: ResumeRecord[] = [];
+		for (const entry of ctx?.sessionManager?.getBranch() ?? []) {
+			if (entry.type === "custom" && entry.customType === "simple-subagent") {
+				records.push(entry.data as ResumeRecord);
+			}
+		}
+		registry.hydrate(records);
 	});
 }

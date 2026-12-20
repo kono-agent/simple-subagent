@@ -94,6 +94,30 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 						isError: true,
 					};
 				}
+				if (!registry.has(params.resume)) {
+					const ids = registry.list()
+						.map((h) => h.id)
+						.join(", ");
+					return {
+						content: [
+							{ type: "text", text: `No subagent '${params.resume}'. Live ids: ${ids || "(none)"}.` },
+						],
+						details: notSpawnedDetails(prompt),
+						isError: true,
+					};
+				}
+				if (process.env.SIMPLE_SUBAGENT_OFFLINE_NO_SPAWN) {
+					return {
+						content: [
+							{
+								type: "text",
+								text: "offline harness: spawn refused (SIMPLE_SUBAGENT_OFFLINE_NO_SPAWN is set); no child process was started.",
+							},
+						],
+						details: notSpawnedDetails(prompt),
+						isError: true,
+					};
+				}
 				const { release, resume: gateResume } = await gate.acquire();
 				let handle;
 				try {

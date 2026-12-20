@@ -34,6 +34,21 @@ export interface ResumeRecord {
 	startedAt: number;
 }
 
+/** The persisted run record fired to onEntry at launch and at settle. */
+export interface EntryRecord {
+	id: string;
+	sessionId?: string;
+	cwd: string;
+	childArgs: string[];
+	status: string;
+	startedAt: number;
+}
+
+export interface RegistryOpts {
+	/** Fired at launch and at settle (and resume start) with the run record. */
+	onEntry?: (record: EntryRecord) => void;
+}
+
 export interface LaunchOpts {
 	/** Called once when the child's run reports its session id. */
 	onSessionId?: (sessionId: string) => void;
@@ -63,6 +78,8 @@ export interface SubagentRegistry {
 	): ChildHandle;
 	/** Set a live entry's session id (the onSessionId hook and tests use it). */
 	setSessionId(id: string, sessionId: string): void;
+	/** True when the id is live or rehydrated (resumable). */
+	has(id: string): boolean;
 	/** Store rehydrated records for post-restart resume. */
 	hydrate(records: ResumeRecord[]): void;
 	get(id: string): ChildHandle | undefined;
@@ -91,6 +108,7 @@ interface Entry {
 	sessionId?: string;
 	cwd: string;
 	childArgs: string[];
+	startedAt: number;
 }
 
 const errorResult = (text: string): AgentToolResult<SubagentDetails> => ({
@@ -99,7 +117,10 @@ const errorResult = (text: string): AgentToolResult<SubagentDetails> => ({
 	isError: true,
 });
 
-export function createRegistry(run: typeof runSubagent = runSubagent): SubagentRegistry {
+export function createRegistry(
+	run: typeof runSubagent = runSubagent,
+	opts: RegistryOpts = {},
+): SubagentRegistry {
 	const live = new Map<string, Entry>();
 	const persisted = new Map<string, ResumeRecord>();
 	let counter = 0;
@@ -126,6 +147,7 @@ export function createRegistry(run: typeof runSubagent = runSubagent): SubagentR
 			sessionId,
 			cwd,
 			childArgs,
+			startedAt: Date.now(),
 		};
 		const handle: ChildHandle = {
 			id,
@@ -140,12 +162,28 @@ export function createRegistry(run: typeof runSubagent = runSubagent): SubagentR
 		};
 		entry.handle = handle;
 		live.set(id, entry);
+		opts.onEntry?.({
+			id,
+			sessionId,
+			cwd,
+			childArgs,
+			status: "running",
+			startedAt: entry.startedAt,
+		});
 		// settle releases the gate slot and marks the run settled but keeps the
 		// entry, so a wait that arrives after settle still collects the result
 		// and a resume can re-arm it.
 		const settle = () => {
 			release();
 			entry.settled = true;
+			opts.onEntry?.({
+				id,
+				sessionId: entry.sessionId,
+				cwd: entry.cwd,
+				childArgs: entry.childArgs,
+				status: entry.status,
+				startedAt: entry.startedAt,
+			});
 		};
 		entry.result = run(
 			prompt,
@@ -216,6 +254,14 @@ export function createRegistry(run: typeof runSubagent = runSubagent): SubagentR
 			entry.status = "running";
 			entry.settled = false;
 			entry.collected = false;
+			opts.onEntry?.({
+				id,
+				sessionId: entry.sessionId,
+				cwd: entry.cwd,
+				childArgs: entry.childArgs,
+				status: "running",
+				startedAt: entry.startedAt,
+			});
 			const childArgs = ["--session", entry.sessionId, ...entry.childArgs];
 			const settle = () => {
 				release();
@@ -252,6 +298,8 @@ export function createRegistry(run: typeof runSubagent = runSubagent): SubagentR
 			.join(", ");
 		throw new Error(`No subagent '${id}'. Live ids: ${ids || "(none)"}.`);
 	}
+
+	const has = (id: string): boolean => live.has(id) || persisted.has(id);
 
 	const setSessionId = (id: string, sessionId: string): void => {
 		const entry = live.get(id);
@@ -357,5 +405,5 @@ export function createRegistry(run: typeof runSubagent = runSubagent): SubagentR
 		}
 	}
 
-	return { launch, resume, setSessionId, hydrate, get, list, wait, kill, killAll };
+	return { launch, resume, setSessionId, hydrate, has, get, list, wait, kill, killAll };
 }

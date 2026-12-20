@@ -255,3 +255,18 @@ test("wait on a collected entry errors already collected", async () => {
   assert.equal(second.isError, true);
   assert.match(second.content[0].text, /already collected/);
 });
+
+test("onEntry fires at launch and at settle with the run record", async () => {
+  const { run, calls } = fakeRun();
+  const records = [];
+  const registry = createRegistry(run, { onEntry: (r) => records.push(r) });
+  const handle = registry.launch("p", "/cwd", ["--tools", "read"], () => {}, undefined, undefined);
+  assert.equal(records.length, 1, "launch fires one record");
+  assert.equal(records[0].id, handle.id);
+  assert.equal(records[0].status, "running");
+  assert.deepEqual(records[0].childArgs, ["--tools", "read"]);
+  calls[0].resolve(okResult("done"));
+  await flush();
+  assert.equal(records.length, 2, "settle fires an updated record");
+  assert.equal(records[1].status, "done");
+});
