@@ -34,7 +34,7 @@ Run a subagent. Parameters:
 | `model` | string | Model for the subagent, e.g. `local-llm/qwen4-35b-a3b` or with a pinned thinking level `local-llm/qwen4-35b-a3b:xhigh`. Must be within the configured models; omitted means the session default. |
 | `thinking` | string | Thinking level for the subagent; must be a level the target model declares. Cannot be combined with a `:level` suffix in `model`. |
 | `tools` | string | Comma-separated tool allowlist for the child (e.g. `read,bash,edit,write`). `grep`/`find` are always stripped; omitted means the child's default tool set. |
-| `background` | boolean | True returns immediately with the child's id while it runs in the background; collect the result with `subagent_wait`. False or omitted blocks until the child finishes. |
+| `background` | boolean | True returns immediately with the child's id while it runs in the background; collect the result with `subagent_wait`. False blocks until the child finishes; omitted follows the session default (foreground unless `/parallel-subagents` toggled it). |
 | `resume` | string | Resume a stopped subagent by id: relaunches it with its pi session reopened, so it continues with its full history. The prompt is the follow-up task. Cannot be combined with `model`/`thinking`/`tools`; the resumed child reuses its original configuration. Works after a pi restart: dispatch ids persist as session custom entries. |
 
 ### `subagent_wait`
@@ -53,7 +53,10 @@ collect it with `subagent_wait` instead.
 
 `/parallel-subagents` sets how many subagents run at once (1 = sequential). It offers a
 current-session override and a persisted default (written to
-`<agent dir>/subagents.json`).
+`<agent dir>/subagents.json`). A third menu item toggles the session's default
+dispatch mode between foreground and background: with it on, an omitted
+`background` argument dispatches in the background. The toggle is
+session-scoped and not persisted.
 
 ## Governance
 
@@ -80,5 +83,6 @@ Offline, no real child is spawned. Run from this directory:
 
 ```sh
 node --test index.test.mjs subagent-registry.test.mjs subagent-parallelism.test.mjs \
-  subagent-foreground.test.mjs child-run-footer.test.mjs abort-race.test.mjs lib.test.ts
+  subagent-foreground.test.mjs child-run-footer.test.mjs abort-race.test.mjs \
+  dispatch-mode.test.mjs lib.test.ts
 ```
