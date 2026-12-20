@@ -1,6 +1,8 @@
 // simple-subagent — the live child-run registry for background subagents.
 //
-// Owns the map of live child runs and nothing else.
+// Owns the map of live child runs and nothing else. Collected entries stay
+// (metadata only, result dropped) so a settled child can be resumed by id;
+// rehydrated records from session custom entries cover post-restart resume.
 
 import type {
 	AgentToolResult,
@@ -21,6 +23,22 @@ export interface ChildHandle {
 	status(): ChildStatus;
 }
 
+/** A record persisted for post-restart resume (rehydrated from session
+ *  custom entries by index.ts). */
+export interface ResumeRecord {
+	id: string;
+	sessionId: string;
+	cwd: string;
+	childArgs: string[];
+	status: string;
+	startedAt: number;
+}
+
+export interface LaunchOpts {
+	/** Called once when the child's run reports its session id. */
+	onSessionId?: (sessionId: string) => void;
+}
+
 export interface SubagentRegistry {
 	/** Caller acquires the gate slot first and passes the release closure. */
 	launch(
@@ -30,12 +48,29 @@ export interface SubagentRegistry {
 		release: () => void,
 		onUpdate: AgentToolUpdateCallback<SubagentDetails> | undefined,
 		ctx: ExtensionToolContext | undefined,
+		opts?: LaunchOpts,
 	): ChildHandle;
+	/** Re-arm a settled (or collected) entry under the same id with a
+	 *  follow-up prompt, relaunching with --session prepended to the stored
+	 *  childArgs. Falls back to rehydrated records. Throws for unknown,
+	 *  still-running, or session-id-less ids. */
+	resume(
+		id: string,
+		prompt: string,
+		release: () => void,
+		onUpdate: AgentToolUpdateCallback<SubagentDetails> | undefined,
+		ctx: ExtensionToolContext | undefined,
+	): ChildHandle;
+	/** Set a live entry's session id (the onSessionId hook and tests use it). */
+	setSessionId(id: string, sessionId: string): void;
+	/** Store rehydrated records for post-restart resume. */
+	hydrate(records: ResumeRecord[]): void;
 	get(id: string): ChildHandle | undefined;
 	list(): ChildHandle[];
 	/** undefined id collects the first settled child in launch order, else
 	 *  waits for the first child to finish. The abort signal unblocks the wait
-	 *  without killing the child. */
+	 *  without killing the child. A collected entry is never handed out
+	 *  twice. */
 	wait(id: string | undefined, signal?: AbortSignal): Promise<AgentToolResult<SubagentDetails>>;
 	/** Abort a running child by id; false when the id is unknown or settled. */
 	kill(id: string): boolean;
@@ -45,9 +80,17 @@ export interface SubagentRegistry {
 interface Entry {
 	handle: ChildHandle;
 	controller: AbortController;
-	mark(status: ChildStatus): void;
+	status: ChildStatus;
+	/** The live run's result; dropped on collect. */
+	result: Promise<AgentToolResult<SubagentDetails>> | undefined;
 	/** True once the run promise settled; the entry stays until collected. */
 	settled: boolean;
+	/** True once a wait handed the result out. */
+	collected: boolean;
+	prompt: string;
+	sessionId?: string;
+	cwd: string;
+	childArgs: string[];
 }
 
 const errorResult = (text: string): AgentToolResult<SubagentDetails> => ({
@@ -58,7 +101,78 @@ const errorResult = (text: string): AgentToolResult<SubagentDetails> => ({
 
 export function createRegistry(run: typeof runSubagent = runSubagent): SubagentRegistry {
 	const live = new Map<string, Entry>();
+	const persisted = new Map<string, ResumeRecord>();
 	let counter = 0;
+
+	function arm(
+		id: string,
+		prompt: string,
+		cwd: string,
+		childArgs: string[],
+		sessionId: string | undefined,
+		release: () => void,
+		onUpdate: AgentToolUpdateCallback<SubagentDetails> | undefined,
+		ctx: ExtensionToolContext | undefined,
+		onSessionId?: (sessionId: string) => void,
+	): { entry: Entry; handle: ChildHandle } {
+		const entry: Entry = {
+			handle: undefined as unknown as ChildHandle,
+			controller: new AbortController(),
+			status: "running",
+			result: undefined,
+			settled: false,
+			collected: false,
+			prompt,
+			sessionId,
+			cwd,
+			childArgs,
+		};
+		const handle: ChildHandle = {
+			id,
+			get prompt() {
+				return entry.prompt;
+			},
+			startedAt: Date.now(),
+			get result() {
+				return entry.result as Promise<AgentToolResult<SubagentDetails>>;
+			},
+			status: () => entry.status,
+		};
+		entry.handle = handle;
+		live.set(id, entry);
+		// settle releases the gate slot and marks the run settled but keeps the
+		// entry, so a wait that arrives after settle still collects the result
+		// and a resume can re-arm it.
+		const settle = () => {
+			release();
+			entry.settled = true;
+		};
+		entry.result = run(
+			prompt,
+			cwd,
+			childArgs,
+			entry.controller.signal,
+			onUpdate,
+			ctx,
+			onSessionId
+				? (sid) => {
+						entry.sessionId = sid;
+						onSessionId(sid);
+					}
+				: undefined,
+		);
+		entry.result.then(
+			(r) => {
+				entry.status = r.isError ? "failed" : "done";
+				settle();
+			},
+			() => {
+				entry.status = "aborted";
+				settle();
+			},
+		);
+		return { entry, handle };
+	}
 
 	function launch(
 		prompt: string,
@@ -67,40 +181,86 @@ export function createRegistry(run: typeof runSubagent = runSubagent): SubagentR
 		release: () => void,
 		onUpdate: AgentToolUpdateCallback<SubagentDetails> | undefined,
 		ctx: ExtensionToolContext | undefined,
+		opts?: LaunchOpts,
 	): ChildHandle {
-		const id = `sub-${++counter}-${Date.now()}`;
-		const controller = new AbortController();
-		const startedAt = Date.now();
-		let status: ChildStatus = "running";
-		const result = run(prompt, cwd, childArgs, controller.signal, onUpdate, ctx);
-		const handle: ChildHandle = { id, prompt, startedAt, result, status: () => status };
-		const entry: Entry = {
-			handle,
-			controller,
-			mark: (next) => {
-				status = next;
-			},
-			settled: false,
-		};
-		live.set(id, entry);
-		// settle sets status and releases the gate slot but keeps the entry, so
-		// a wait that arrives after settle still collects the result.
-		const settle = () => {
-			release();
-			entry.settled = true;
-		};
-		result.then(
-			(r) => {
-				entry.mark(r.isError ? "failed" : "done");
-				settle();
-			},
-			() => {
-				entry.mark("aborted");
-				settle();
-			},
-		);
-		return handle;
+		return arm(
+			`sub-${++counter}-${Date.now()}`,
+			prompt,
+			cwd,
+			childArgs,
+			undefined,
+			release,
+			onUpdate,
+			ctx,
+			opts?.onSessionId,
+		).handle;
 	}
+
+	function resume(
+		id: string,
+		prompt: string,
+		release: () => void,
+		onUpdate: AgentToolUpdateCallback<SubagentDetails> | undefined,
+		ctx: ExtensionToolContext | undefined,
+	): ChildHandle {
+		const entry = live.get(id);
+		if (entry) {
+			if (!entry.settled) {
+				throw new Error(`Subagent '${id}' is still running; wait or kill it first.`);
+			}
+			if (!entry.sessionId) {
+				throw new Error(`Subagent '${id}' has no session id; it cannot be resumed.`);
+			}
+			entry.prompt = prompt;
+			entry.controller = new AbortController();
+			entry.status = "running";
+			entry.settled = false;
+			entry.collected = false;
+			const childArgs = ["--session", entry.sessionId, ...entry.childArgs];
+			const settle = () => {
+				release();
+				entry.settled = true;
+			};
+			entry.result = run(prompt, entry.cwd, childArgs, entry.controller.signal, onUpdate, ctx);
+			entry.result.then(
+				(r) => {
+					entry.status = r.isError ? "failed" : "done";
+					settle();
+				},
+				() => {
+					entry.status = "aborted";
+					settle();
+				},
+			);
+			return entry.handle;
+		}
+		const record = persisted.get(id);
+		if (record) {
+			return arm(
+				id,
+				prompt,
+				record.cwd,
+				["--session", record.sessionId, ...record.childArgs],
+				record.sessionId,
+				release,
+				onUpdate,
+				ctx,
+			).handle;
+		}
+		const ids = list()
+			.map((h) => h.id)
+			.join(", ");
+		throw new Error(`No subagent '${id}'. Live ids: ${ids || "(none)"}.`);
+	}
+
+	const setSessionId = (id: string, sessionId: string): void => {
+		const entry = live.get(id);
+		if (entry) entry.sessionId = sessionId;
+	};
+
+	const hydrate = (records: ResumeRecord[]): void => {
+		for (const record of records) persisted.set(record.id, record);
+	};
 
 	const get = (id: string): ChildHandle | undefined => live.get(id)?.handle;
 	const list = (): ChildHandle[] => [...live.values()].map((e) => e.handle);
@@ -110,8 +270,8 @@ export function createRegistry(run: typeof runSubagent = runSubagent): SubagentR
 		signal?: AbortSignal,
 	): Promise<AgentToolResult<SubagentDetails>> {
 		let promise: Promise<AgentToolResult<SubagentDetails>>;
-		// Runs once the wait delivers a result, collecting the entry so the same
-		// result is never handed out twice.
+		// Runs once the wait delivers a result, marking the entry collected and
+		// dropping its result so the same result is never handed out twice.
 		let collect: (() => void) | undefined;
 		if (id !== undefined) {
 			const entry = live.get(id);
@@ -121,27 +281,40 @@ export function createRegistry(run: typeof runSubagent = runSubagent): SubagentR
 					.join(", ");
 				return errorResult(`No subagent '${id}'. Live ids: ${ids || "(none)"}.`);
 			}
-			if (entry.settled) {
-				live.delete(id);
-				return entry.handle.result;
+			if (entry.collected) {
+				return errorResult(`Subagent '${id}' is already collected; resume it instead.`);
 			}
-			promise = entry.handle.result;
-			collect = () => live.delete(id);
+			if (entry.settled) {
+				const result = entry.result as Promise<AgentToolResult<SubagentDetails>>;
+				entry.collected = true;
+				entry.result = undefined;
+				return result;
+			}
+			promise = entry.result as Promise<AgentToolResult<SubagentDetails>>;
+			collect = () => {
+				entry.collected = true;
+				entry.result = undefined;
+			};
 		} else {
-			const entries = [...live.values()];
+			const entries = [...live.values()].filter((e) => !e.collected);
 			// A child that settled before this wait arrived is collected first,
 			// in launch order, so a finished child is never skipped.
 			const done = entries.find((e) => e.settled);
 			if (done) {
-				live.delete(done.handle.id);
-				return done.handle.result;
+				const result = done.result as Promise<AgentToolResult<SubagentDetails>>;
+				done.collected = true;
+				done.result = undefined;
+				return result;
 			}
 			if (entries.length === 0) return errorResult("No subagents are running.");
 			const race = Promise.race(
-				entries.map((e) => e.handle.result.then((r) => ({ entry: e, result: r }))),
+				entries.map((e) => e.result!.then((r) => ({ entry: e, result: r }))),
 			);
 			promise = race.then(({ entry, result }) => {
-				collect = () => live.delete(entry.handle.id);
+				collect = () => {
+					entry.collected = true;
+					entry.result = undefined;
+				};
 				return result;
 			});
 		}
@@ -171,7 +344,7 @@ export function createRegistry(run: typeof runSubagent = runSubagent): SubagentR
 	function kill(id: string): boolean {
 		const entry = live.get(id);
 		if (!entry || entry.settled) return false;
-		entry.mark("aborted");
+		entry.status = "aborted";
 		entry.controller.abort();
 		return true;
 	}
@@ -179,10 +352,10 @@ export function createRegistry(run: typeof runSubagent = runSubagent): SubagentR
 	function killAll(): void {
 		for (const entry of live.values()) {
 			if (entry.settled) continue;
-			entry.mark("aborted");
+			entry.status = "aborted";
 			entry.controller.abort();
 		}
 	}
 
-	return { launch, get, list, wait, kill, killAll };
+	return { launch, resume, setSessionId, hydrate, get, list, wait, kill, killAll };
 }

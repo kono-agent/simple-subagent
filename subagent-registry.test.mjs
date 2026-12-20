@@ -203,3 +203,55 @@ test("aborting the wait signal unblocks wait without killing the child", async (
   assert.equal(calls[0].signal.aborted, false, "the child was not killed");
   assert.equal(handle.status(), "running", "the child is still running");
 });
+test("resume re-arms a settled entry under the same id with --session prepended", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", ["--tools", "read"], () => {}, undefined, undefined);
+  registry.setSessionId(handle.id, "sess-1");
+  calls[0].resolve(okResult("first"));
+  await flush();
+  const resumed = registry.resume(handle.id, "more", () => {}, undefined, undefined);
+  assert.equal(resumed.id, handle.id, "the id is reused");
+  assert.deepEqual(calls[1].childArgs, ["--session", "sess-1", "--tools", "read"], "--session is prepended to the original args");
+  assert.equal(resumed.status(), "running", "the entry is running again");
+  calls[1].resolve(okResult("second"));
+  const waited = await registry.wait(handle.id);
+  assert.equal(waited.content[0].text.includes("second"), true, "wait collects the resumed result");
+});
+
+test("resume of a running child errors", async () => {
+  const { run } = fakeRun();
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined, { onSessionId: undefined });
+  // set a session id so the only blocker is the running state
+  registry.setSessionId(handle.id, "sess-1");
+  assert.throws(() => registry.resume(handle.id, "more", () => {}, undefined, undefined), /still running/);
+});
+
+test("resume of an unknown id errors naming the live ids", async () => {
+  const { run } = fakeRun();
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined);
+  assert.throws(() => registry.resume("nope", "more", () => {}, undefined, undefined), new RegExp(handle.id));
+});
+
+test("resume of a child with no session id errors cleanly", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined);
+  calls[0].resolve(okResult("first"));
+  await flush();
+  assert.throws(() => registry.resume(handle.id, "more", () => {}, undefined, undefined), /no session id/);
+});
+
+test("wait on a collected entry errors already collected", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined);
+  calls[0].resolve(okResult("done"));
+  await flush();
+  await registry.wait(handle.id); // collects
+  const second = await registry.wait(handle.id);
+  assert.equal(second.isError, true);
+  assert.match(second.content[0].text, /already collected/);
+});
