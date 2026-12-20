@@ -131,6 +131,8 @@ export interface SubagentDetails {
 	stopReason?: string;
 	/** Set when model-facing text was truncated; full output lives here. */
 	outputFile?: string;
+	/** The child's pi session id, captured from the JSON session header. */
+	sessionId?: string;
 }
 
 /** Sentinel details for results returned before any child was spawned. */
@@ -184,12 +186,14 @@ export async function runSubagent(
 	signal: AbortSignal | undefined,
 	onUpdate: AgentToolUpdateCallback<SubagentDetails> | undefined,
 	ctx: ExtensionToolContext | undefined,
+	onSessionId?: (sessionId: string) => void,
 ): Promise<AgentToolResult<SubagentDetails>> {
 	const startedAt = Date.now();
 	const assistantMessages: AssistantMsg[] = [];
 	let stderr = "";
 	let wasAborted = false;
 	let lastTick = startedAt;
+	let sessionId: string | undefined;
 
 	const elapsedSeconds = () => Math.round((Date.now() - startedAt) / 1000);
 
@@ -247,11 +251,15 @@ export async function runSubagent(
 		let buffer = "";
 		const processLine = (line: string) => {
 			if (!line.trim()) return;
-			let event: { type?: string; message?: AssistantMsg };
+			let event: { type?: string; id?: string; message?: AssistantMsg };
 			try {
 				event = JSON.parse(line);
 			} catch {
 				return;
+			}
+			if (event.type === "session" && typeof event.id === "string" && !sessionId) {
+				sessionId = event.id;
+				onSessionId?.(sessionId);
 			}
 			if (event.type === "message_end" && event.message?.role === "assistant") {
 				assistantMessages.push(event.message);
@@ -312,6 +320,7 @@ export async function runSubagent(
 			turns,
 			...(stopReason ? { stopReason } : {}),
 			...(outputFile ? { outputFile } : {}),
+			...(sessionId ? { sessionId } : {}),
 		};
 
 		if (spawnError) {

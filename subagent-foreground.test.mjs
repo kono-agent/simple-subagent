@@ -16,6 +16,15 @@
 function runAsFakeChild() {
 	process.stdout.write(
 		JSON.stringify({
+			type: "session",
+			version: 3,
+			id: "sess-abc",
+			timestamp: "2026-12-20T00:00:00.000Z",
+			cwd: "/tmp",
+		}) + "\n",
+	);
+	process.stdout.write(
+		JSON.stringify({
 			type: "message_end",
 			message: {
 				role: "assistant",
@@ -71,5 +80,6 @@ test("subagent: a foreground dispatch returns when the child finishes at cap 1",
 	assert.equal(result.isError, undefined, "a clean child is not an error");
 	assert.match(result.content[0].text, /child done/, "the child's output is returned");
 	assert.equal(result.details.exitCode, 0, "the child exited 0");
+	assert.equal(result.details.sessionId, "sess-abc", "the child's session id is captured");
 	assert.equal(gate.used(), 1, "after release the parent holds its slot again");
 });
