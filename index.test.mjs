@@ -29,14 +29,14 @@ process.env.SIMPLE_SUBAGENT_OFFLINE_NO_SPAWN = "1";
 // Load jiti from pi's own in-tree node_modules and alias the host-provided
 // packages to the in-tree build.
 const requirePi = createRequire(
-  "/pi/packages/coding-agent/dist/core/extensions/jiti-loader.js",
+  "/opt/node/lib/node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/jiti-loader.js",
 );
 const { createJiti } = requirePi("jiti");
 const jiti = createJiti(import.meta.url, {
   alias: {
-    "@earendil-works/pi-coding-agent": "/pi/packages/coding-agent/dist/index.js",
-    "@earendil-works/pi-ai": "/pi/packages/ai/dist/index.js",
-    typebox: "/pi/node_modules/typebox/build/index.mjs",
+    "@earendil-works/pi-coding-agent": "/opt/node/lib/node_modules/@earendil-works/pi-coding-agent/dist/index.js",
+    "@earendil-works/pi-ai": "/opt/node/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/index.js",
+    typebox: "/opt/node/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/typebox/build/index.mjs",
   },
 });
 
