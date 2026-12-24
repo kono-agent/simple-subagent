@@ -140,7 +140,7 @@ function makeAgentDir({ packages = [], enabledModels = ["local-llm/*"] } = {}) {
 // --- fake ExtensionAPI ---------------------------------------------------------
 
 function makeFakePi() {
-  const registered = { tools: [], commands: [], handlers: {} };
+  const registered = { tools: [], commands: [], handlers: {}, activeTools: undefined };
   const entries = [];
   const fakePi = {
     registerTool: (tool) => registered.tools.push(tool),
@@ -149,6 +149,10 @@ function makeFakePi() {
       registered.handlers[event] = handler;
     },
     appendEntry: (customType, data) => entries.push({ customType, data }),
+    // Defaults to every registered tool (pi activates direct tools on
+    // registration); tests override activeTools to simulate sessions whose
+    // active set differs, like a child with the dispatch tools excluded.
+    getActiveTools: () => registered.activeTools ?? registered.tools.map((t) => t.name),
   };
   return { fakePi, registered, entries };
 }
@@ -404,6 +408,10 @@ test("guardrail: blocks nested pi runs in bash, passes everything else", async (
   for (const c of blocked) {
     const r = await tryBash(c);
     assert(r?.block === true, `should BLOCK: ${c} -> ${JSON.stringify(r)}`);
+    assert.ok(
+      r.reason.includes("must use the subagent tool"),
+      `a dispatch-capable session is pointed at the tool: ${c} -> ${r.reason}`,
+    );
   }
   for (const c of allowed) {
     const r = await tryBash(c);
@@ -414,6 +422,29 @@ test("guardrail: blocks nested pi runs in bash, passes everything else", async (
     makeCtx(),
   );
   assert(!notBash?.block, "non-bash events pass through");
+});
+
+test("guardrail: the block reason adapts to dispatch availability", async () => {
+  makeAgentDir();
+  const registered = await loadFresh();
+  const bashHandler = registered.handlers["tool_call"];
+  const block = () =>
+    bashHandler(
+      { type: "tool_call", toolCallId: "t1", toolName: "bash", input: { command: "pi -p task" } },
+      makeCtx(),
+    );
+
+  // A session with the subagent tool active is pointed at the tool.
+  const parentReason = block()?.reason;
+  assert.ok(parentReason?.includes("must use the subagent tool"), parentReason);
+
+  // A child's active set never carries the dispatch tools (buildChildArgs
+  // excludes them): the reason says the session cannot dispatch instead of
+  // naming an absent tool, and the block still fires.
+  registered.activeTools = ["read", "bash"];
+  const childReason = block()?.reason;
+  assert.ok(childReason?.includes("no subagent tool"), childReason);
+  assert.ok(!childReason?.includes("must use the subagent tool"), childReason);
 });
 
 // --- 5. thinking level validation (interrogate findings 3 and 4) -------------------

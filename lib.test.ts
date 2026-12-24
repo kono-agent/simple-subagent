@@ -8,6 +8,7 @@ import {
   parseModelSpec,
   validateModel,
   buildChildArgs,
+  DISPATCH_TOOLS,
 } from "./lib.ts";
 
 describe("stripUngovernedTools", () => {
@@ -159,19 +160,28 @@ describe("validateModel enabledModels gate (finding 6)", () => {
 });
 
 describe("buildChildArgs", () => {
-  test("emits --model and --tools with grep stripped", () => {
+  const EXCLUSION = ["--exclude-tools", "subagent,subagent_wait,subagent_kill"];
+
+  test("always excludes the dispatch tools, even for empty options", () => {
+    assert.deepEqual(buildChildArgs({}), EXCLUSION);
+  });
+
+  test("the exclusion carries exactly the dispatch tool names", () => {
+    // The invariant: the denylist is the extension's own registered tool
+    // set, so no child can receive a dispatch tool.
+    assert.deepEqual(buildChildArgs({})[1], Object.values(DISPATCH_TOOLS).join(","));
+    assert.deepEqual(Object.values(DISPATCH_TOOLS), ["subagent", "subagent_wait", "subagent_kill"]);
+  });
+
+  test("emits --model and --tools with grep stripped, alongside the exclusion", () => {
     assert.deepEqual(
       buildChildArgs({ model: "local-llm/qwen4:xhigh", tools: "read,grep,ls" }),
-      ["--model", "local-llm/qwen4:xhigh", "--tools", "read,ls"],
+      [...EXCLUSION, "--model", "local-llm/qwen4:xhigh", "--tools", "read,ls"],
     );
   });
 
   test("emits --thinking when given", () => {
-    assert.deepEqual(buildChildArgs({ thinking: "high" }), ["--thinking", "high"]);
-  });
-
-  test("emits nothing for empty options", () => {
-    assert.deepEqual(buildChildArgs({}), []);
+    assert.deepEqual(buildChildArgs({ thinking: "high" }), [...EXCLUSION, "--thinking", "high"]);
   });
 
   test("emits an empty --tools when every requested tool is ungoverned", () => {
@@ -179,11 +189,15 @@ describe("buildChildArgs", () => {
     // empties the allowlist lets the child fall back to pi's default tools
     // (read, bash, edit, write). An all-stripped list is an empty allowlist:
     // the flag must carry the empty value so the child gets zero tools.
-    assert.deepEqual(buildChildArgs({ tools: "grep,find" }), ["--tools", ""]);
+    assert.deepEqual(buildChildArgs({ tools: "grep,find" }), [...EXCLUSION, "--tools", ""]);
   });
 
   test("emits an empty --tools for an explicitly empty allowlist", () => {
-    assert.deepEqual(buildChildArgs({ tools: "" }), ["--tools", ""]);
+    assert.deepEqual(buildChildArgs({ tools: "" }), [...EXCLUSION, "--tools", ""]);
+  });
+
+  test("buildChildArgs skips empty-string model and thinking", () => {
+    assert.deepEqual(buildChildArgs({ model: "", thinking: "" }), EXCLUSION);
   });
 });
 
@@ -241,10 +255,6 @@ describe("pinned discretionary settlements", () => {
   test("stripUngovernedTools trims entries and drops empty slots", () => {
     assert.equal(stripUngovernedTools(" read , , ls "), "read,ls");
     assert.equal(stripUngovernedTools("read,,ls"), "read,ls");
-  });
-
-  test("buildChildArgs skips empty-string model and thinking", () => {
-    assert.deepEqual(buildChildArgs({ model: "", thinking: "" }), []);
   });
 
   test("parseModelSpec splits on the first ':' and the first '/' only", () => {

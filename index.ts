@@ -20,6 +20,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { createSubagentTool, createSubagentWaitTool, createSubagentKillTool } from "./subagent-tool.ts";
 import { nestedPiGuard } from "./nested-pi-guard.ts";
+import { DISPATCH_TOOLS } from "./lib.ts";
 import {
 	createParallelismGate,
 	createSessionCap,
@@ -53,7 +54,14 @@ export default function simpleSubagent(pi: ExtensionAPI): void {
 	pi.registerTool(createSubagentKillTool(registry));
 	pi.registerCommand("parallel-subagents", createSubagentsCommand(gate, sessionCap, dispatchMode));
 
-	pi.on("tool_call", nestedPiGuard);
+	// The guard's advice depends on what this session can actually do: a
+	// child's active set never carries the dispatch tools (buildChildArgs
+	// excludes them), and a session whose dispatch tools were excluded or
+	// toggled off is in the same situation. Probe the live active set at
+	// block time rather than guessing from load-time state.
+	pi.on("tool_call", (event) =>
+		nestedPiGuard(event, () => pi.getActiveTools().includes(DISPATCH_TOOLS.subagent)),
+	);
 
 	pi.on("session_shutdown", () => {
 		registry.killAll();

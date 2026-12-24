@@ -10,6 +10,7 @@ import {
 	checkThinkingLevel,
 	parseModelSpec,
 	validateModel,
+	DISPATCH_TOOLS,
 } from "./lib.ts";
 import { readAgentConfig, sessionScope } from "./agent-config.ts";
 import { notSpawnedDetails, abortRace } from "./child-run.ts";
@@ -19,12 +20,13 @@ import type { DispatchMode } from "./dispatch-mode.ts";
 
 export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegistry, dispatchMode: DispatchMode) {
 	return defineTool({
-		name: "subagent",
+		name: DISPATCH_TOOLS.subagent,
 		label: "Subagent",
 		description: [
 			"Run a subagent: a fresh, nested pi process that receives a task prompt and works autonomously until it is done.",
 			"The subagent sees the working directory (including AGENTS.md) but not this conversation.",
 			"The model argument is validated against the configured models before the child is spawned; omitted means the session default.",
+			"Children never receive the subagent tools: the hierarchy is exactly one level deep.",
 		].join("\n"),
 		parameters: Type.Object({
 			prompt: Type.Optional(
@@ -52,7 +54,7 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 			tools: Type.Optional(
 				Type.String({
 					description:
-						"Comma-separated tool allowlist for the child (e.g. 'read,bash,edit,write'). grep/find are always stripped; omitted means the child's default tool set.",
+						"Comma-separated tool allowlist for the child (e.g. 'read,bash,edit,write'). grep/find are always stripped and the child never receives the subagent tools; omitted means the child's default tool set.",
 				}),
 			),
 			background: Type.Optional(
@@ -298,7 +300,7 @@ function killOnAbort(
 
 export function createSubagentWaitTool(registry: SubagentRegistry) {
 	return defineTool({
-		name: "subagent_wait",
+		name: DISPATCH_TOOLS.wait,
 		label: "Subagent wait",
 		description: [
 			"Wait for a background subagent to finish and return its full result.",
@@ -333,7 +335,7 @@ export function createSubagentWaitTool(registry: SubagentRegistry) {
 
 export function createSubagentKillTool(registry: SubagentRegistry) {
 	return defineTool({
-		name: "subagent_kill",
+		name: DISPATCH_TOOLS.kill,
 		label: "Subagent kill",
 		description:
 			"Kill a running background subagent by id. A settled child is not killed; collect it with subagent_wait instead.",

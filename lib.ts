@@ -4,6 +4,17 @@
 // natively; no enums, namespaces, or parameter properties). index.ts and
 // subagent-tool.ts import everything exported here.
 
+// The tool names this extension registers for dispatch. The invariant: a
+// child never receives any of them — buildChildArgs excludes exactly this
+// set from every child, so the hierarchy stays one level deep. The tool
+// definitions use these names, so the exclusion list cannot drift from the
+// registered tools.
+export const DISPATCH_TOOLS = {
+  subagent: "subagent",
+  wait: "subagent_wait",
+  kill: "subagent_kill",
+} as const;
+
 // Operator policy: no subagent gets grep/find; bash covers search.
 const UNGOVERNED_TOOLS = new Set(["grep", "find"]);
 
@@ -116,16 +127,24 @@ export function validateModel(
   return { ok: true, childModel };
 }
 
-// Builds the child pi invocation flags. --tools is emitted whenever the
-// caller passes a tools list, even when stripping empties it: pi parses an
-// empty --tools list to zero tools, while an omitted flag falls back to the
-// child's default set (read, bash, edit, write).
+// Builds the child pi invocation flags. Every child carries --exclude-tools
+// for the dispatch tools: pi applies the denylist after all other selection
+// options and never registers an excluded tool, so no path — the child's
+// default tool set, the defaultTools setting, or an explicit --tools list —
+// can hand subagent/subagent_wait/subagent_kill to a child. --tools is
+// emitted whenever the caller passes a tools list, even when stripping
+// empties it: pi parses an empty --tools list to zero tools, while an
+// omitted flag falls back to the child's default set (read, bash, edit,
+// write).
 export function buildChildArgs(opts: {
   model?: string;
   thinking?: string;
   tools?: string;
 }): string[] {
-  const args: string[] = [];
+  const args: string[] = [
+    "--exclude-tools",
+    Object.values(DISPATCH_TOOLS).join(","),
+  ];
   if (opts.model) args.push("--model", opts.model);
   if (opts.thinking) args.push("--thinking", opts.thinking);
   if (opts.tools !== undefined) args.push("--tools", stripUngovernedTools(opts.tools));

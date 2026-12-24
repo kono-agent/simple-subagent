@@ -35,14 +35,26 @@ function looksLikeNestedPiRun(command: string): boolean {
 	return false;
 }
 
-export function nestedPiGuard(event: ToolCallEvent): ToolCallEventResult | undefined {
+// The block reason names the tool only where the session actually has it:
+// a child never receives the subagent tools (buildChildArgs excludes them),
+// so pointing a child at the tool would send it looking for something that
+// is not there. The probe answers "can this session dispatch right now?"
+// against the live active set, which covers children and any session whose
+// dispatch tools were excluded or toggled off.
+export function nestedPiGuard(
+	event: ToolCallEvent,
+	isDispatchAvailable: () => boolean,
+): ToolCallEventResult | undefined {
 	if (!isToolCallEventType("bash", event)) return;
 	if (!looksLikeNestedPiRun(event.input.command)) return;
 	return {
 		block: true,
-		reason:
-			"Nested pi runs (`pi -p` / `pi --print`) must use the subagent tool, not bash. " +
-			"It blocks until the subagent exits, never applies a timeout, and runs one subagent at a time. " +
-			"Re-issue the task as a subagent tool call — no backgrounding, no timeout.",
+		reason: isDispatchAvailable()
+			? "Nested pi runs (`pi -p` / `pi --print`) must use the subagent tool, not bash. " +
+				"It blocks until the subagent exits, never applies a timeout, and runs one subagent at a time. " +
+				"Re-issue the task as a subagent tool call — no backgrounding, no timeout."
+			: "Nested pi runs (`pi -p` / `pi --print`) are blocked: this session has no subagent tool, " +
+				"so it cannot dispatch subagents. Do not work around it by shelling out to pi; " +
+				"finish the task with this session's own tools.",
 	};
 }

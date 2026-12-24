@@ -33,7 +33,7 @@ Run a subagent. Parameters:
 | `prompt_file` | string | Alternative to `prompt`: path of a file whose contents are the task prompt. |
 | `model` | string | Model for the subagent, e.g. `local-llm/qwen4-35b-a3b` or with a pinned thinking level `local-llm/qwen4-35b-a3b:xhigh`. Must be within the configured models; omitted means the session default. |
 | `thinking` | string | Thinking level for the subagent; must be a level the target model declares. Cannot be combined with a `:level` suffix in `model`. |
-| `tools` | string | Comma-separated tool allowlist for the child (e.g. `read,bash,edit,write`). `grep`/`find` are always stripped; omitted means the child's default tool set. |
+| `tools` | string | Comma-separated tool allowlist for the child (e.g. `read,bash,edit,write`). `grep`/`find` are always stripped, and the child never receives the subagent tools; omitted means the child's default tool set. |
 | `background` | boolean | True returns immediately with the child's id while it runs in the background; collect the result with `subagent_wait`. False blocks until the child finishes; omitted follows the session default (foreground unless `/parallel-subagents` toggled it). |
 | `resume` | string | Resume a stopped subagent by id: relaunches it with its pi session reopened, so it continues with its full history. The prompt is the follow-up task. Cannot be combined with `model`/`thinking`/`tools`; the resumed child reuses its original configuration. Works after a pi restart: dispatch ids persist as session custom entries. |
 
@@ -67,7 +67,15 @@ session-scoped and not persisted.
   parent occupies one slot while its turn is active; a dispatch that finds the
   cap full makes the parent yield its slot to the child.
 - **Nested-pi guard.** A `pi -p` / `pi --print` run issued through `bash` is
-  blocked and pointed back at the `subagent` tool.
+  blocked and pointed back at the `subagent` tool. In a session without the
+  subagent tool (a child, or one whose dispatch tools were excluded), the
+  block says the session cannot dispatch instead of naming the absent tool.
+- **One-level hierarchy.** Children never receive the dispatch tools. Every
+  child invocation carries `--exclude-tools` naming exactly the tools the
+  extension registers (`subagent`, `subagent_wait`, `subagent_kill`); pi
+  applies the denylist after all other selection options and never registers
+  an excluded tool, so no path — the child's default set, `defaultTools`, or
+  an explicit `tools` list — can hand them down.
 
 ## Test seams
 
