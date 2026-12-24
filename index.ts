@@ -4,9 +4,11 @@
  * Extracted from the pstack fork's extension. Wires the modules below:
  * subagent-tool.ts (tool schema + governance execute, plus subagent_wait and
  * subagent_kill), subagent-registry.ts (the live background child map),
- * subagent-parallelism.ts (the cap read/write + gate), subagents-command.ts
- * (/parallel-subagents), child-run.ts (the blocking spawn), nested-pi-guard.ts (bash
- * guardrail), agent-config.ts (governance config reads), lib.ts (pure logic).
+ * subagent-parallelism.ts (the cap read/write + gate), dispatch-mode.ts (the
+ * session dispatch-mode toggle), dispatch-model.ts (the session
+ * dispatch-model pin), subagents-command.ts (/parallel-subagents), child-run.ts
+ * (the blocking spawn), nested-pi-guard.ts (bash guardrail), agent-config.ts
+ * (governance config reads), lib.ts (pure logic).
  *
  * Test seams: `SIMPLE_SUBAGENT_AGENT_DIR` overrides the agent dir (defaults
  * to pi's agent dir via getAgentDir()), so offline tests run against a
@@ -28,6 +30,7 @@ import {
 } from "./subagent-parallelism.ts";
 import { createRegistry, type ResumeRecord } from "./subagent-registry.ts";
 import { createDispatchMode } from "./dispatch-mode.ts";
+import { createDispatchModel } from "./dispatch-model.ts";
 import { readCloudParent } from "./agent-config.ts";
 import { runSubagent } from "./child-run.ts";
 import { createSubagentsCommand } from "./subagents-command.ts";
@@ -35,6 +38,7 @@ import { createSubagentsCommand } from "./subagents-command.ts";
 export default function simpleSubagent(pi: ExtensionAPI): void {
 	const sessionCap = createSessionCap();
 	const dispatchMode = createDispatchMode();
+	const dispatchModel = createDispatchModel();
 	const registry = createRegistry(runSubagent, {
 		onEntry: (record) => pi.appendEntry("simple-subagent", record),
 	});
@@ -57,10 +61,10 @@ export default function simpleSubagent(pi: ExtensionAPI): void {
 		if (event.aborted) registry.killAll();
 	});
 
-	pi.registerTool(createSubagentTool(gate, registry, dispatchMode));
+	pi.registerTool(createSubagentTool(gate, registry, dispatchMode, dispatchModel));
 	pi.registerTool(createSubagentWaitTool(registry));
 	pi.registerTool(createSubagentKillTool(registry));
-	pi.registerCommand("parallel-subagents", createSubagentsCommand(gate, sessionCap, dispatchMode));
+	pi.registerCommand("parallel-subagents", createSubagentsCommand(gate, sessionCap, dispatchMode, dispatchModel));
 
 	// The guard's advice depends on what this session can actually do: a
 	// child's active set never carries the dispatch tools (buildChildArgs

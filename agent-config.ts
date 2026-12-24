@@ -9,7 +9,7 @@ import * as path from "node:path";
 import { getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
 import {
 	getAgentDir,
-	type ExtensionToolContext,
+	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 
 export interface AgentConfig {
@@ -176,7 +176,7 @@ export function readAgentConfig(): AgentConfig {
 	};
 }
 
-export function sessionScope(ctx: ExtensionToolContext | undefined): string[] {
+export function sessionScope(ctx: ExtensionContext | undefined): string[] {
 	return (ctx?.scopedModels ?? []).map(
 		(scoped) => `${scoped.model.provider}/${scoped.model.id}`,
 	);

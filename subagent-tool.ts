@@ -3,7 +3,7 @@
 import * as fs from "node:fs";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { defineTool } from "@earendil-works/pi-coding-agent";
+import { defineTool, type AgentToolResult } from "@earendil-works/pi-coding-agent";
 
 import {
 	buildChildArgs,
@@ -13,12 +13,18 @@ import {
 	DISPATCH_TOOLS,
 } from "./lib.ts";
 import { readAgentConfig, sessionScope } from "./agent-config.ts";
-import { notSpawnedDetails, abortRace } from "./child-run.ts";
+import { notSpawnedDetails, abortRace, type SubagentDetails } from "./child-run.ts";
 import type { ParallelismGate } from "./subagent-parallelism.ts";
 import type { SubagentRegistry } from "./subagent-registry.ts";
 import type { DispatchMode } from "./dispatch-mode.ts";
+import { createDispatchModel, type DispatchModel } from "./dispatch-model.ts";
 
-export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegistry, dispatchMode: DispatchMode) {
+export function createSubagentTool(
+	gate: ParallelismGate,
+	registry: SubagentRegistry,
+	dispatchMode: DispatchMode,
+	dispatchModel: DispatchModel = createDispatchModel(),
+) {
 	return defineTool({
 		name: DISPATCH_TOOLS.subagent,
 		label: "Subagent",
@@ -26,6 +32,7 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 			"Run a subagent: a fresh, nested pi process that receives a task prompt and works autonomously until it is done.",
 			"The subagent sees the working directory (including AGENTS.md) but not this conversation.",
 			"The model argument is validated against the configured models before the child is spawned; omitted means the session default.",
+			"A session dispatch-model pin (/parallel-subagents) takes precedence: while a pin is set, dispatches run on the pin and a conflicting model argument is overridden with a note.",
 			"Children never receive the subagent tools: the hierarchy is exactly one level deep.",
 		].join("\n"),
 		parameters: Type.Object({
@@ -42,13 +49,13 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 			model: Type.Optional(
 				Type.String({
 					description:
-						"Model for the subagent, e.g. 'local-llm/qwen4-35b-a3b' or with a pinned thinking level 'local-llm/qwen4-35b-a3b:xhigh'. Must be within the configured models; omitted means the session default.",
+						"Model for the subagent, e.g. 'local-llm/qwen4-35b-a3b' or with a pinned thinking level 'local-llm/qwen4-35b-a3b:xhigh'. Must be within the configured models; omitted means the session default. While a session dispatch-model pin is set (/parallel-subagents), the pin wins: this argument is overridden and the result notes it.",
 				}),
 			),
 			thinking: Type.Optional(
 				Type.String({
 					description:
-						"Thinking level for the subagent; must be a level the target model declares. With `model`, the target is the resolved model; without it, the session model. Cannot be combined with a :level suffix in `model`.",
+						"Thinking level for the subagent; must be a level the target model declares. The target is the session pin when set, else the `model` argument's resolved model, else the session model. Cannot be combined with a :level suffix in `model`.",
 				}),
 			),
 			tools: Type.Optional(
@@ -154,8 +161,66 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 				return { ...result, details: { ...result.details, id: handle.id } };
 			}
 
+			// Model resolution for a new dispatch. The session pin, when set, is
+			// the dispatch model full stop: it overrides an explicit `model`
+			// argument, and the dispatcher is noted when that happens. With no
+			// pin the argument decides (today's behavior) and bare thinking
+			// validates against the session model.
+			const pin = dispatchModel.get();
 			let childModel: string | undefined;
-			if (params.model) {
+			let overrideNote: string | undefined;
+			if (pin !== null) {
+				const config = readAgentConfig();
+				if (config.configError !== null) {
+					return {
+						content: [{ type: "text", text: config.configError }],
+						details: notSpawnedDetails(prompt),
+						isError: true,
+					};
+				}
+				const info = {
+					availableModels: config.availableModels,
+					enabledModels: config.enabledModels,
+					levelsFor: config.levelsFor,
+					scopedModels: sessionScope(ctx),
+				};
+				const validated = validateModel(pin, info);
+				if (!validated.ok) {
+					return {
+						content: [{ type: "text", text: validated.error }],
+						details: notSpawnedDetails(prompt),
+						isError: true,
+					};
+				}
+				childModel = validated.childModel;
+				if (params.model) {
+					// The argument is inert while the pin is set; resolve it
+					// only to decide whether the dispatcher gets a note. An
+					// argument that resolves to exactly the pin overrode
+					// nothing; anything else — a different model, a different
+					// level, a spec that no longer resolves — gets the note.
+					const argValidated = validateModel(params.model, info);
+					if (!(argValidated.ok && argValidated.childModel === childModel)) {
+						overrideNote = `Note: this session pins dispatches to '${childModel}' (set via /parallel-subagents); the requested model '${params.model}' was not used.`;
+					}
+				}
+				if (params.thinking) {
+					// The child will run the pin, so the level validates against
+					// the pin — not the session model.
+					const checked = checkThinkingLevel(
+						params.thinking,
+						config.levelsFor(childModel),
+						childModel,
+					);
+					if (!checked.ok) {
+						return {
+							content: [{ type: "text", text: checked.error }],
+							details: notSpawnedDetails(prompt),
+							isError: true,
+						};
+					}
+				}
+			} else if (params.model) {
 				const spec = parseModelSpec(params.model);
 				if (spec.level !== null && params.thinking) {
 					return {
@@ -265,15 +330,18 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 					registry.kill(handle.id);
 					throw new Error("Subagent aborted: the turn was cancelled and the background subagent was killed.");
 				}
-				return {
-					content: [
-						{
-							type: "text",
-							text: `Subagent ${handle.id} is running in the background. Use subagent_wait to collect its result.`,
-						},
-					],
-					details: { ...notSpawnedDetails(prompt), id: handle.id, running: true },
-				};
+				return withOverrideNote(
+					{
+						content: [
+							{
+								type: "text",
+								text: `Subagent ${handle.id} is running in the background. Use subagent_wait to collect its result.`,
+							},
+						],
+						details: { ...notSpawnedDetails(prompt), id: handle.id, running: true },
+					},
+					overrideNote,
+				);
 			}
 			const { release } = await gate.acquire();
 			// Foreground dispatches go through the registry too, so every dispatch
@@ -281,9 +349,22 @@ export function createSubagentTool(gate: ParallelismGate, registry: SubagentRegi
 			const handle = registry.launch(prompt, cwd, childArgs, release, onUpdate, ctx);
 			killOnAbort(signal, handle.id, registry);
 			const result = await handle.result;
-			return { ...result, details: { ...result.details, id: handle.id } };
+			return withOverrideNote(
+				{ ...result, details: { ...result.details, id: handle.id } },
+				overrideNote,
+			);
 		},
 	});
+}
+
+/** Prepends the override note as a text part, so the dispatcher reads it
+ *  before the child's ack or result. A no-op without a note. */
+function withOverrideNote(
+	result: AgentToolResult<SubagentDetails>,
+	note: string | undefined,
+): AgentToolResult<SubagentDetails> {
+	if (!note) return result;
+	return { ...result, content: [{ type: "text", text: note }, ...result.content] };
 }
 
 /** Wires a turn's abort signal to kill a foreground child, so Esc ends the
