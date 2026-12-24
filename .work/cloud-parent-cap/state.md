@@ -40,7 +40,7 @@ Brief: `docs/superpowers/specs/2026-12-24-cloud-parent-cap-design.md`
     share one formula.
   - nit: composition test pinned to index.ts wiring by comment.
   - nit: EOF newline added to subagents-command.ts.
-- [ ] Owner approval → merge to main, remove worktree
+- [x] Owner approval (2026-12-24, "merge") → merge to main, remove worktree
 
 ## Notes
 
