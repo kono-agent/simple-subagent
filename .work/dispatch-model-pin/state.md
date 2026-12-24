@@ -33,7 +33,21 @@ Brief: `docs/superpowers/specs/2026-12-24-dispatch-model-pin-design.md`
 - [x] Command fifth item + picker
 - [x] index.ts wiring
 - [x] Tool descriptions + README
-- [x] Tests (`dispatch-model.test.mjs`) — 20 new; full suite 143/143 green
+- [x] Tests (`dispatch-model.test.mjs`) — 23 new; full suite 146/146 green
       (main baseline 123)
-- [ ] Review pass
+- [x] Review pass — independent reviewer: **ship**, no blockers. Findings
+      adjudicated:
+  - minor: vacuous assertion in the hard-pin test (JSON.stringify needle
+    can never match) — fixed: assert the child argv directly.
+  - minor: two brief-promised note rules untested — added: unresolvable
+    argument still gets the note (dispatch proceeds on the pin); the
+    one-place level check does not apply while pinned.
+  - minor: tool-side scoped-models gate for the pin untested — added
+    (out-of-scope pin fails closed "not enabled").
+  - nit: menu title untested — captured and asserted.
+  - nit: EOF newlines — restored on subagents-command.ts (main's state),
+    added to the new files.
+  - nit: picker lists catalog models when enabledModels is configured
+    with an empty scope — left as is: brief-specified, fails closed with
+    an actionable error at set time (pinned by test).
 - [ ] Owner approval → merge to main, remove worktree
