@@ -31,8 +31,8 @@ Run a subagent. Parameters:
 | --- | --- | --- |
 | `prompt` | string | Task for the subagent. |
 | `prompt_file` | string | Alternative to `prompt`: path of a file whose contents are the task prompt. |
-| `model` | string | Model for the subagent, e.g. `local-llm/qwen4-35b-a3b` or with a pinned thinking level `local-llm/qwen4-35b-a3b:xhigh`. Must be within the configured models; omitted means the session default. |
-| `thinking` | string | Thinking level for the subagent; must be a level the target model declares. Cannot be combined with a `:level` suffix in `model`. |
+| `model` | string | Model for the subagent, e.g. `local-llm/qwen4-35b-a3b` or with a pinned thinking level `local-llm/qwen4-35b-a3b:xhigh`. Must be within the configured models; omitted means the session default. While a session dispatch-model pin is set (`/parallel-subagents`, fifth item), the pin wins: the argument is overridden and the result notes it. |
+| `thinking` | string | Thinking level for the subagent; must be a level the target model declares. The target is the session pin when set, else the `model` argument's resolved model, else the session model. Cannot be combined with a `:level` suffix in `model`. |
 | `tools` | string | Comma-separated tool allowlist for the child (e.g. `read,bash,edit,write`). `grep`/`find` are always stripped, and the child never receives the subagent tools; omitted means the child's default tool set. |
 | `background` | boolean | True returns immediately with the child's id while it runs in the background; collect the result with `subagent_wait`. False blocks until the child finishes; omitted follows the session default (foreground unless `/parallel-subagents` toggled it). |
 | `resume` | string | Resume a stopped subagent by id: relaunches it with its pi session reopened, so it continues with its full history. The prompt is the follow-up task. Cannot be combined with `model`/`thinking`/`tools`; the resumed child reuses its original configuration. Works after a pi restart: dispatch ids persist as session custom entries. |
@@ -59,13 +59,27 @@ dispatch mode between foreground and background: with it on, an omitted
 session-scoped and not persisted. A fourth menu item toggles
 `subagentCloudParent` itself, writing it to the agent dir's `settings.json`
 (persisted, every session). When the cloud-parent toggle is on, the notices
-note that the cap counts subagents only.
+note that the cap counts subagents only. A fifth menu item pins the session's
+dispatch model: a picker lists the models the dispatch validator accepts (the
+session scope when pi resolved one), plus an entry to let the model choose
+again. While a pin is set, every new dispatch runs it — an explicit `model`
+argument is overridden and the dispatcher is noted in the result. The pin is
+session-scoped and not persisted.
 
 ## Governance
 
 - **Model policy.** `model` and `thinking` are validated against the agent
   dir's `models.json` / `settings.json` before the child is spawned; a broken
   config file fails closed with an actionable error naming the file.
+- **Dispatch-model pin.** A session-scoped pin (`/parallel-subagents`, fifth
+  item) selects the model every new dispatch runs. It goes through the same
+  model-policy validation as the `model` argument — at set time and again at
+  dispatch time, failing closed on a broken config or a pin that is no longer
+  valid. While the pin is set it overrides an explicit `model` argument; the
+  dispatcher is noted in the result when an argument is overridden, and bare
+  `thinking` validates against the pin. `resume` is unaffected: a resumed
+  child reuses its original configuration. The pin is in-memory and dies with
+  the session.
 - **Parallelism cap.** A counting semaphore over the configured cap. The
   parent occupies one slot while its turn is active; a dispatch that finds the
   cap full makes the parent yield its slot to the child.
@@ -106,5 +120,5 @@ Offline, no real child is spawned. Run from this directory:
 ```sh
 node --test index.test.mjs subagent-registry.test.mjs subagent-parallelism.test.mjs \
   subagent-foreground.test.mjs child-run-footer.test.mjs abort-race.test.mjs \
-  dispatch-mode.test.mjs lib.test.ts
+  dispatch-mode.test.mjs dispatch-model.test.mjs lib.test.ts
 ```
