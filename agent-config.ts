@@ -64,6 +64,19 @@ function stringArray(value: unknown): string[] {
 		: [];
 }
 
+// Whether the parent session is considered cloud: the
+// `subagentCloudParent` toggle in settings.json, the sole source of truth
+// (nothing is inferred from the provider or baseUrl). Strictly a literal
+// true; missing, unreadable, unparsable, or any other value is false, so a
+// broken file fails closed to the default: the cap counts the parent.
+export function readCloudParent(): boolean {
+	const settings = readJsonFile(path.join(agentDir(), "settings.json"));
+	if (settings.status !== "ok") return false;
+	const value = settings.value;
+	if (typeof value !== "object" || value === null) return false;
+	return (value as { subagentCloudParent?: unknown }).subagentCloudParent === true;
+}
+
 // Documented limitation: availableModels covers only the providers declared in
 // the agent dir's models.json — built-in providers are out of scope by design;
 // the container configures its provider there.

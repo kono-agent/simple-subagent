@@ -28,6 +28,7 @@ import {
 } from "./subagent-parallelism.ts";
 import { createRegistry, type ResumeRecord } from "./subagent-registry.ts";
 import { createDispatchMode } from "./dispatch-mode.ts";
+import { readCloudParent } from "./agent-config.ts";
 import { runSubagent } from "./child-run.ts";
 import { createSubagentsCommand } from "./subagents-command.ts";
 
@@ -37,9 +38,16 @@ export default function simpleSubagent(pi: ExtensionAPI): void {
 	const registry = createRegistry(runSubagent, {
 		onEntry: (record) => pi.appendEntry("simple-subagent", record),
 	});
-	// The cap counts the parent as one slot; a dispatch that finds the cap
-	// full makes the parent yield its slot to the child.
-	const gate = createParallelismGate(() => effectiveParallelism(sessionCap));
+	// The cap counts the parent as one slot — unless the session's parent is
+	// a cloud model (the `subagentCloudParent` toggle in settings.json, the
+	// sole source of truth), in which case the parent holds no slot and the
+	// cap limits subagents alone. A dispatch that finds the cap full makes
+	// the parent yield its slot to the child; with a non-counting parent it
+	// parks instead.
+	const gate = createParallelismGate(
+		() => effectiveParallelism(sessionCap),
+		() => !readCloudParent(),
+	);
 
 	pi.on("agent_start", () => gate.setParentActive(true));
 	// An aborted run (Esc) kills the background children too; quit reaches

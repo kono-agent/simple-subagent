@@ -39,6 +39,7 @@ const {
 } = await jiti.import("./subagent-parallelism.ts");
 const { createSubagentsCommand } = await jiti.import("./subagents-command.ts");
 const { createDispatchMode } = await jiti.import("./dispatch-mode.ts");
+const { readCloudParent } = await jiti.import("./agent-config.ts");
 
 // --- fixtures ----------------------------------------------------------------
 
@@ -94,6 +95,28 @@ test("an unparsable or invalid subagents.json falls back to the default", () => 
   assert.equal(readParallelism(), DEFAULT_PARALLELISM, "invalid value");
   fs.writeFileSync(path.join(dir, "subagents.json"), JSON.stringify({}));
   assert.equal(readParallelism(), DEFAULT_PARALLELISM, "missing field");
+});
+
+// --- readCloudParent (the settings.json toggle) ----------------------------------
+
+test("readCloudParent: only a literal true turns the cloud-parent exemption on", () => {
+  const dir = makeAgentDir();
+  const settings = path.join(dir, "settings.json");
+  assert.equal(readCloudParent(), false, "a missing settings.json is off");
+  const write = (value) =>
+    fs.writeFileSync(settings, typeof value === "string" ? value : JSON.stringify(value));
+  write({});
+  assert.equal(readCloudParent(), false, "a missing key is off");
+  write({ subagentCloudParent: false });
+  assert.equal(readCloudParent(), false, "an explicit false is off");
+  write({ subagentCloudParent: true });
+  assert.equal(readCloudParent(), true, "a literal true is on");
+  write({ subagentCloudParent: "true" });
+  assert.equal(readCloudParent(), false, "the string 'true' is not a literal true");
+  write({ subagentCloudParent: 1 });
+  assert.equal(readCloudParent(), false, "1 is not a literal true");
+  write("{ subagentCloudParent: oops");
+  assert.equal(readCloudParent(), false, "an unparsable file fails closed to off");
 });
 
 // --- gate semantics (real microtasks) -------------------------------------------
@@ -200,6 +223,91 @@ test("gate: cap 1 with an active parent keeps dispatches sequential", async () =
   a();
   const b = await second;
   b();
+});
+
+test("gate: a parent that does not count holds no slot — cap 2 admits two children with an active parent; the third parks", async () => {
+  const gate = createParallelismGate(() => 2, () => false);
+  gate.setParentActive(true);
+  assert.equal(gate.used(), 0, "the non-counting parent holds nothing while its turn is active");
+  const a = (await gate.acquire()).release;
+  const b = (await gate.acquire()).release;
+  assert.equal(gate.used(), 2, "two children fill the cap");
+  let thirdStarted = false;
+  const third = gate.acquire().then((acq) => {
+    thirdStarted = true;
+    return acq.release;
+  });
+  await flush();
+  assert.equal(thirdStarted, false, "the third parks at the cap");
+  a();
+  const c = await third;
+  assert.equal(thirdStarted, true, "a freed child slot admits the parked dispatch");
+  c();
+  b();
+});
+
+test("gate: a non-counting parent never yields — an admitted dispatch resumes immediately", async () => {
+  const gate = createParallelismGate(() => 1, () => false);
+  gate.setParentActive(true);
+  const first = await gate.acquire();
+  let resumed = false;
+  first.resume.then(() => {
+    resumed = true;
+  });
+  let secondStarted = false;
+  const second = gate.acquire().then((acq) => {
+    secondStarted = true;
+    return acq;
+  });
+  await flush();
+  assert.equal(resumed, true, "an admitted acquire resumes immediately — no yield pause");
+  assert.equal(
+    secondStarted,
+    false,
+    "with the cap full the dispatch parks; it does not make the parent yield",
+  );
+  first.release();
+  const secondAcq = await second;
+  assert.equal(secondStarted, true, "the release admits the parked dispatch");
+  let secondResumed = false;
+  secondAcq.resume.then(() => {
+    secondResumed = true;
+  });
+  await flush();
+  assert.equal(secondResumed, true, "the admitted dispatch resumes immediately");
+  secondAcq.release();
+});
+
+test("gate: flipping parentCounts mid-session moves the parent's slot in and out of used()", () => {
+  let counts = true;
+  const gate = createParallelismGate(() => 4, () => counts);
+  gate.setParentActive(true);
+  assert.equal(gate.used(), 1, "the active, counting parent holds a slot");
+  counts = false;
+  assert.equal(gate.used(), 0, "a non-counting parent holds none");
+  counts = true;
+  assert.equal(gate.used(), 1, "counting again restores the slot");
+  gate.setParentActive(false);
+  assert.equal(gate.used(), 0, "an idle parent holds none");
+});
+
+test("composition: the index.ts wiring — with the toggle on an active parent holds no slot; off, it counts again", async () => {
+  const dir = makeAgentDir();
+  const settings = path.join(dir, "settings.json");
+  fs.writeFileSync(settings, JSON.stringify({ subagentCloudParent: true }));
+  const sessionCap = createSessionCap();
+  const gate = createParallelismGate(
+    () => effectiveParallelism(sessionCap),
+    () => !readCloudParent(),
+  );
+  gate.setParentActive(true);
+  assert.equal(gate.used(), 0, "the cloud parent holds no slot");
+  const { release } = await gate.acquire();
+  assert.equal(gate.used(), 1, "the child holds the cap");
+  fs.writeFileSync(settings, JSON.stringify({}));
+  assert.equal(gate.used(), 2, "toggle off: the parent counts again beside the child");
+  release();
+  assert.equal(gate.used(), 1, "the freed child leaves only the parent");
 });
 
 // --- createSessionCap / effectiveParallelism ------------------------------------
@@ -383,5 +491,39 @@ test("command: the description mentions the dispatch-mode toggle", () => {
     h.command.description,
     /dispatch mode/i,
     `the user-visible description names the toggle; got: ${h.command.description}`,
+  );
+});
+
+test("command: with subagentCloudParent on, the notifies note the subagents-only cap; off, they say nothing", async () => {
+  const dir = makeAgentDir();
+  fs.writeFileSync(
+    path.join(dir, "settings.json"),
+    JSON.stringify({ subagentCloudParent: true }),
+  );
+  const h = makeCommandHarness();
+  const ctx = makeCommandCtx({ hasUI: false, selectIndex: 0, inputValue: "3", ...h });
+  await h.command.handler("", ctx);
+  assert.ok(
+    h.notes.some(
+      (n) =>
+        n.message.includes("cloud parent") &&
+        n.message.includes("counts subagents only"),
+    ),
+    `the no-UI notify notes the exemption; got: ${JSON.stringify(h.notes)}`,
+  );
+  const h2 = makeCommandHarness();
+  const ctx2 = makeCommandCtx({ hasUI: true, selectIndex: 1, inputValue: "3", ...h2 });
+  await h2.command.handler("", ctx2);
+  assert.ok(
+    h2.notes.some((n) => n.message.includes("cloud parent")),
+    `the cap-set notify notes the exemption; got: ${JSON.stringify(h2.notes)}`,
+  );
+  makeAgentDir();
+  const h3 = makeCommandHarness();
+  const ctx3 = makeCommandCtx({ hasUI: false, selectIndex: 0, inputValue: "3", ...h3 });
+  await h3.command.handler("", ctx3);
+  assert.ok(
+    !h3.notes.some((n) => n.message.includes("cloud parent")),
+    `the toggle off adds no clause; got: ${JSON.stringify(h3.notes)}`,
   );
 });

@@ -11,6 +11,7 @@ import {
 	type SessionCap,
 } from "./subagent-parallelism.ts";
 import type { DispatchMode } from "./dispatch-mode.ts";
+import { readCloudParent } from "./agent-config.ts";
 
 export function createSubagentsCommand(gate: ParallelismGate, sessionCap: SessionCap, dispatchMode: DispatchMode) {
 	return {
@@ -19,9 +20,14 @@ export function createSubagentsCommand(gate: ParallelismGate, sessionCap: Sessio
 			const effective = effectiveParallelism(sessionCap);
 			const persisted = readParallelism();
 			const currentMode = dispatchMode.get() ?? false;
+			// The cloud-parent toggle changes what the cap counts, so the
+			// notifies say so; the toggle itself stays config-only.
+			const cloudNote = readCloudParent()
+				? " (cloud parent: the cap counts subagents only)"
+				: "";
 			if (!ctx.hasUI) {
 				ctx.ui.notify(
-					`Subagents run ${effective} at a time; dispatches default to ${currentMode ? "background" : "foreground"}.`,
+					`Subagents run ${effective} at a time${cloudNote}; dispatches default to ${currentMode ? "background" : "foreground"}.`,
 					"info",
 				);
 				return;
@@ -57,7 +63,7 @@ export function createSubagentsCommand(gate: ParallelismGate, sessionCap: Sessio
 				sessionCap.set(value);
 				gate.wake();
 				ctx.ui.notify(
-					`This session runs ${value} at a time; new sessions use the default.`,
+					`This session runs ${value} at a time${cloudNote}; new sessions use the default.`,
 					"info",
 				);
 				return;
@@ -71,7 +77,7 @@ export function createSubagentsCommand(gate: ParallelismGate, sessionCap: Sessio
 			}
 			writeParallelism(value);
 			gate.wake();
-			ctx.ui.notify(`Subagents will run ${value} at a time.`, "info");
+			ctx.ui.notify(`Subagents will run ${value} at a time${cloudNote}.`, "info");
 		},
 	};
 }

@@ -79,26 +79,36 @@ export interface ParallelismGate {
 	acquire(): Promise<GateAcquire>;
 	/** Wakes all parked acquires so a capacity increase can take effect. */
 	wake(): void;
-	/** Slots currently occupied: running children plus an un-yielded parent. */
+	/** Slots currently occupied: running children plus the parent while it
+	 *  holds a slot (its turn active, un-yielded, and counting). */
 	used(): number;
 	/** The parent holds one slot while its turn is active. */
 	setParentActive(active: boolean): void;
 }
 
-/** Counting semaphore over capacity() with a yieldable parent: the parent
- *  occupies one slot while its turn is active, and a dispatch that arrives
- *  with the cap full makes the parent yield its slot so the child activates.
- *  A yielding dispatch keeps the parent paused (its `resume` pending) until a
- *  child finishes. A freed child slot goes to a parked dispatch first, else
- *  back to the parent. */
-export function createParallelismGate(capacity: () => number): ParallelismGate {
+/** Counting semaphore over capacity() with a yieldable parent. When
+ *  parentCounts() holds, the parent occupies one slot while its turn is
+ *  active, and a dispatch that arrives with the cap full makes the parent
+ *  yield its slot so the child activates. A parent that does not count (a
+ *  cloud parent) holds no slot and never yields: the cap limits children
+ *  alone, and a dispatch that arrives with the cap full parks. A yielding
+ *  dispatch keeps the parent paused (its `resume` pending) until a child
+ *  finishes. A freed child slot goes to a parked dispatch first, else back
+ *  to the parent. */
+export function createParallelismGate(
+	capacity: () => number,
+	parentCounts: () => boolean = () => true,
+): ParallelismGate {
 	let active = 0;
 	let parentActive = false;
 	let parentYielded = false;
 	const waiters: Array<() => void> = [];
 	const resumers: Array<() => void> = [];
 
-	const used = () => active + (parentActive && !parentYielded ? 1 : 0);
+	// The parent holds a slot — and is the one a full cap can take from —
+	// exactly while its turn is active, it has not yielded, and it counts.
+	const parentOccupies = () => parentActive && !parentYielded && parentCounts();
+	const used = () => active + (parentOccupies() ? 1 : 0);
 
 	const drain = () => {
 		const parked = waiters.splice(0, waiters.length);
@@ -133,7 +143,7 @@ export function createParallelismGate(capacity: () => number): ParallelismGate {
 					resolve(admit());
 					return;
 				}
-				if (parentActive && !parentYielded) {
+				if (parentOccupies()) {
 					parentYielded = true;
 					active += 1;
 					let released = false;
