@@ -1,8 +1,8 @@
 // simple-subagent extension — agent-dir governance config.
 //
 // Reads the agent dir's settings.json and models.json and turns them into
-// the model policy the subagent tool validates against. File reads and
-// parsing only; no pi process state.
+// the model policy the subagent tool validates against; writes back the
+// cloud-parent toggle. No pi process state.
 
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -75,6 +75,40 @@ export function readCloudParent(): boolean {
 	const value = settings.value;
 	if (typeof value !== "object" || value === null) return false;
 	return (value as { subagentCloudParent?: unknown }).subagentCloudParent === true;
+}
+
+// Writes the cloud-parent toggle back to settings.json, merging into the
+// existing file so pi's own settings keys survive (pi merge-preserves
+// unknown keys on its own writes, and this write preserves pi's keys).
+// Refuses, naming the file, when settings.json cannot be merged: an
+// unparsable file or a non-object JSON value. The toggle never overwrites
+// a file it cannot merge.
+export function writeCloudParent(
+	value: boolean,
+): { ok: true } | { ok: false; error: string } {
+	const file = path.join(agentDir(), "settings.json");
+	const current = readJsonFile(file);
+	if (current.status === "error") {
+		return { ok: false, error: `subagentCloudParent is unchanged: ${current.message}` };
+	}
+	let base: Record<string, unknown> = {};
+	if (current.status === "ok") {
+		// Arrays are objects too, but spreading one would turn indices into
+		// keys; settings.json is a JSON object or nothing.
+		if (
+			typeof current.value !== "object" ||
+			current.value === null ||
+			Array.isArray(current.value)
+		) {
+			return {
+				ok: false,
+				error: `subagentCloudParent is unchanged: settings.json is not a JSON object.\n\nFile: ${file}`,
+			};
+		}
+		base = current.value as Record<string, unknown>;
+	}
+	fs.writeFileSync(file, JSON.stringify({ ...base, subagentCloudParent: value }, null, 2));
+	return { ok: true };
 }
 
 // Documented limitation: availableModels covers only the providers declared in

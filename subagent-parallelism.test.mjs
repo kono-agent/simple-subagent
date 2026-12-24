@@ -39,7 +39,7 @@ const {
 } = await jiti.import("./subagent-parallelism.ts");
 const { createSubagentsCommand } = await jiti.import("./subagents-command.ts");
 const { createDispatchMode } = await jiti.import("./dispatch-mode.ts");
-const { readCloudParent } = await jiti.import("./agent-config.ts");
+const { readCloudParent, writeCloudParent } = await jiti.import("./agent-config.ts");
 
 // --- fixtures ----------------------------------------------------------------
 
@@ -117,6 +117,56 @@ test("readCloudParent: only a literal true turns the cloud-parent exemption on",
   assert.equal(readCloudParent(), false, "1 is not a literal true");
   write("{ subagentCloudParent: oops");
   assert.equal(readCloudParent(), false, "an unparsable file fails closed to off");
+});
+
+// --- writeCloudParent (the settings.json write side) -----------------------------
+
+test("writeCloudParent: round trip against a missing file, toggling on and back off", () => {
+  const dir = makeAgentDir();
+  const settings = path.join(dir, "settings.json");
+  assert.equal(readCloudParent(), false, "off before any write");
+  const written = writeCloudParent(true);
+  assert.deepEqual(written, { ok: true }, "the write reports success");
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, "utf8")), {
+    subagentCloudParent: true,
+  });
+  assert.equal(readCloudParent(), true, "the read sees the write");
+  writeCloudParent(false);
+  assert.equal(readCloudParent(), false, "toggling back off");
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, "utf8")), {
+    subagentCloudParent: false,
+  });
+});
+
+test("writeCloudParent: merges into the existing settings.json, preserving pi's keys", () => {
+  const dir = makeAgentDir();
+  const settings = path.join(dir, "settings.json");
+  fs.writeFileSync(
+    settings,
+    JSON.stringify({ enabledModels: ["local-llm/*"], compaction: { enabled: true } }),
+  );
+  const written = writeCloudParent(true);
+  assert.deepEqual(written, { ok: true });
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, "utf8")), {
+    enabledModels: ["local-llm/*"],
+    compaction: { enabled: true },
+    subagentCloudParent: true,
+  });
+});
+
+test("writeCloudParent: refuses an unparsable or non-object settings.json and leaves it untouched", () => {
+  const dir = makeAgentDir();
+  const settings = path.join(dir, "settings.json");
+  fs.writeFileSync(settings, "{ oops");
+  let written = writeCloudParent(true);
+  assert.equal(written.ok, false, "unparsable");
+  assert.match(written.error, /settings\.json/, "the error names the file");
+  assert.equal(fs.readFileSync(settings, "utf8"), "{ oops", "untouched");
+  fs.writeFileSync(settings, "[1, 2]");
+  written = writeCloudParent(true);
+  assert.equal(written.ok, false, "non-object");
+  assert.equal(fs.readFileSync(settings, "utf8"), "[1, 2]", "untouched");
+  assert.equal(readCloudParent(), false, "still off");
 });
 
 // --- gate semantics (real microtasks) -------------------------------------------
@@ -520,12 +570,17 @@ test("command: without a UI, notifies the dispatch mode", async () => {
   );
 });
 
-test("command: the description mentions the dispatch-mode toggle", () => {
+test("command: the description names the dispatch-mode and cloud-parent toggles", () => {
   const h = makeCommandHarness();
   assert.match(
     h.command.description,
     /dispatch mode/i,
     `the user-visible description names the toggle; got: ${h.command.description}`,
+  );
+  assert.match(
+    h.command.description,
+    /cloud-parent/i,
+    `the user-visible description names the cloud toggle; got: ${h.command.description}`,
   );
 });
 
@@ -561,4 +616,49 @@ test("command: with subagentCloudParent on, the notifies note the subagents-only
     !h3.notes.some((n) => n.message.includes("cloud parent")),
     `the toggle off adds no clause; got: ${JSON.stringify(h3.notes)}`,
   );
+});
+
+test("command: item 4 toggles subagentCloudParent in settings.json and notifies the effect", async () => {
+  const dir = makeAgentDir();
+  const settings = path.join(dir, "settings.json");
+  fs.writeFileSync(settings, JSON.stringify({ enabledModels: ["local-llm/*"] }));
+  const h = makeCommandHarness();
+  const ctx = makeCommandCtx({ hasUI: true, selectIndex: 3, inputValue: "x", ...h });
+  await h.command.handler("", ctx);
+  assert.equal(readCloudParent(), true, "the toggle is written on");
+  assert.deepEqual(JSON.parse(fs.readFileSync(settings, "utf8")), {
+    enabledModels: ["local-llm/*"],
+    subagentCloudParent: true,
+  }, "pi's keys survive the merge");
+  assert.ok(
+    h.notes.some(
+      (n) => n.level !== "error" && n.message.includes("treated as cloud"),
+    ),
+    `the notify names the new state; got: ${JSON.stringify(h.notes)}`,
+  );
+  const h2 = makeCommandHarness();
+  const ctx2 = makeCommandCtx({ hasUI: true, selectIndex: 3, inputValue: "x", ...h2 });
+  await h2.command.handler("", ctx2);
+  assert.equal(readCloudParent(), false, "the second toggle writes off");
+  assert.ok(
+    h2.notes.some((n) => n.message.includes("counted by the cap")),
+    `the notify names the return to the default; got: ${JSON.stringify(h2.notes)}`,
+  );
+});
+
+test("command: item 4 on an unparsable settings.json notifies an error and writes nothing", async () => {
+  const dir = makeAgentDir();
+  const settings = path.join(dir, "settings.json");
+  fs.writeFileSync(settings, "{ oops");
+  const h = makeCommandHarness();
+  const ctx = makeCommandCtx({ hasUI: true, selectIndex: 3, inputValue: "x", ...h });
+  await h.command.handler("", ctx);
+  assert.ok(
+    h.notes.some(
+      (n) => n.level === "error" && n.message.includes("settings.json"),
+    ),
+    `the error names the file; got: ${JSON.stringify(h.notes)}`,
+  );
+  assert.equal(fs.readFileSync(settings, "utf8"), "{ oops", "the file is untouched");
+  assert.equal(readCloudParent(), false, "still off");
 });
