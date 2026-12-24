@@ -50,4 +50,4 @@ Brief: `docs/superpowers/specs/2026-12-24-dispatch-model-pin-design.md`
   - nit: picker lists catalog models when enabledModels is configured
     with an empty scope — left as is: brief-specified, fails closed with
     an actionable error at set time (pinned by test).
-- [ ] Owner approval → merge to main, remove worktree
+- [x] Owner approval (2026-12-24, "merge") → merge to main, remove worktree
