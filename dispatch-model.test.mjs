@@ -130,13 +130,14 @@ function makeAgentDir({ enabledModels } = {}) {
 	return dir;
 }
 
-const makeCtx = () => ({
+const makeCtx = (overrides = {}) => ({
 	cwd: "/tmp",
 	hasUI: false,
 	mode: "json",
 	isIdle: () => true,
 	isProjectTrusted: () => true,
 	ui: { notify: () => {}, setStatus: () => {} },
+	...overrides,
 });
 
 const textOf = (result) => result.content.map((part) => part.text ?? "").join("");
@@ -289,7 +290,7 @@ test("subagent: a conflicting model argument is overridden with a note and the p
 	const argv = childArgvOf(result);
 	const modelAt = argv.indexOf("--model");
 	assert.equal(argv[modelAt + 1], "local-llm/qwen4-35b-a3b", "the pin wins the child's --model");
-	assert.ok(!textOf({ content: [{ text: JSON.stringify(argv) }] }).includes("--model\", \"local-llm/qwen3.8-27b"), "the argument never reaches the child");
+	assert.ok(!argv.includes("local-llm/qwen3.8-27b"), `the argument never reaches the child: ${JSON.stringify(argv)}`);
 });
 
 test("subagent: an argument resolving to exactly the pin gets no note", async () => {
@@ -362,6 +363,60 @@ test("subagent: a valid thinking argument flows to the child alongside the pin",
 	assert.equal(argv[argv.indexOf("--thinking") + 1], "high", "the thinking argument reaches the child");
 });
 
+test("subagent: an unresolvable model argument still gets the note; the dispatch proceeds on the pin", async () => {
+	makeAgentDir();
+	allowSpawn();
+	const h = fakeChildHarness("local-llm/qwen4-35b-a3b");
+	const result = await h.tool.execute(
+		"c12",
+		{ prompt: "say hi", model: "local-llm/gone" },
+		undefined,
+		undefined,
+		makeCtx(),
+	);
+	const text = textOf(result);
+	assert.ok(!result.isError, `the dispatch proceeds on the pin: ${text}`);
+	assert.match(text, /was not used/, `an unresolvable argument still gets the note: ${text}`);
+	const argv = childArgvOf(result);
+	assert.equal(argv[argv.indexOf("--model") + 1], "local-llm/qwen4-35b-a3b", "the pin is the child's --model");
+	assert.ok(!argv.includes("local-llm/gone"), `the dead argument never reaches the child: ${JSON.stringify(argv)}`);
+});
+
+test("subagent: the one-place level check does not apply while the pin is set", async () => {
+	makeAgentDir();
+	allowSpawn();
+	const h = fakeChildHarness("local-llm/qwen4-35b-a3b");
+	// The argument carries a :level and the dispatch carries thinking: with
+	// the pin set the argument is inert, so there is no ambiguity to reject.
+	const result = await h.tool.execute(
+		"c13",
+		{ prompt: "say hi", model: "local-llm/qwen4-35b-a3b:xhigh", thinking: "high" },
+		undefined,
+		undefined,
+		makeCtx(),
+	);
+	const text = textOf(result);
+	assert.ok(!result.isError, `no one-place rejection while pinned: ${text}`);
+	assert.match(text, /was not used/, `the differing argument still gets the note: ${text}`);
+	const argv = childArgvOf(result);
+	assert.equal(argv[argv.indexOf("--model") + 1], "local-llm/qwen4-35b-a3b", "the pin (without a level) is the child's --model");
+	assert.equal(argv[argv.indexOf("--thinking") + 1], "high", "thinking validates against and flows to the pin");
+});
+
+test("subagent: a pin outside the session's resolved scope fails closed", async () => {
+	makeAgentDir({ enabledModels: ["local-llm/*"] });
+	noSpawn();
+	const pin = createDispatchModel();
+	pin.set("local-llm/qwen4-35b-a3b");
+	const tool = createSubagentTool(createParallelismGate(() => 1), createRegistry(), createDispatchMode(), pin);
+	// pi resolved the scope to a single model that is not the pin.
+	const ctx = makeCtx({ scopedModels: [{ model: { provider: "local-llm", id: "qwen3.8-27b" } }] });
+	const result = await tool.execute("c14", { prompt: "do the thing" }, undefined, undefined, ctx);
+	assert.equal(result.isError, true, "an out-of-scope pin fails closed");
+	const text = textOf(result);
+	assert.match(text, /not enabled/i, `the error names the gate: ${text}`);
+});
+
 // --- 4. the /parallel-subagents dispatch-model item -----------------------------
 
 // A fake ExtensionCommandContext whose select consumes one response per call:
@@ -371,7 +426,8 @@ function makeCommandCtx({ hasUI, selectResults, notes, calls, scopedModels }) {
 		hasUI,
 		scopedModels,
 		ui: {
-			select: async (_title, options) => {
+			select: async (title, options) => {
+				calls.titles.push(title);
 				calls.select.push(options);
 				const index = selectResults.length > 0 ? selectResults.shift() : null;
 				return index === null || index === undefined ? undefined : options[index];
@@ -387,7 +443,7 @@ function makeCommandCtx({ hasUI, selectResults, notes, calls, scopedModels }) {
 
 function makeHarness() {
 	const notes = [];
-	const calls = { select: [], input: [] };
+	const calls = { select: [], input: [], titles: [] };
 	const sessionCap = createSessionCap();
 	const dispatchMode = createDispatchMode();
 	const dispatchModel = createDispatchModel();
@@ -404,6 +460,7 @@ test("command: the fifth item reports the current pin and opens the picker", asy
 	await h.command.handler("", ctx);
 	const menu = h.calls.select[0];
 	assert.equal(menu.length, 5, "the menu offers five items");
+	assert.match(h.calls.titles[0], /Subagent settings/i, `the menu title reflects the widened menu: ${h.calls.titles[0]}`);
 	assert.match(menu[4], /Dispatch model/i, `the fifth item is the dispatch model: ${menu[4]}`);
 	assert.ok(menu[4].includes("local-llm/qwen3.8-27b"), `the label reports the current pin: ${menu[4]}`);
 	const picker = h.calls.select[1];
