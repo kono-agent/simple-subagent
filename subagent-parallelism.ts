@@ -82,7 +82,8 @@ export interface ParallelismGate {
 	/** Slots currently occupied: running children plus the parent while it
 	 *  holds a slot (its turn active, un-yielded, and counting). */
 	used(): number;
-	/** The parent holds one slot while its turn is active. */
+	/** The parent's turn is active. The parent holds a slot only while
+	 *  active, un-yielded, and counting (the gate's parentCounts). */
 	setParentActive(active: boolean): void;
 }
 
@@ -107,8 +108,10 @@ export function createParallelismGate(
 
 	// The parent holds a slot — and is the one a full cap can take from —
 	// exactly while its turn is active, it has not yielded, and it counts.
-	const parentOccupies = () => parentActive && !parentYielded && parentCounts();
-	const used = () => active + (parentOccupies() ? 1 : 0);
+	const parentHolds = (counts: boolean) => parentActive && !parentYielded && counts;
+	// Slots occupied: active children plus the parent while it holds a slot.
+	const occupiedBy = (counts: boolean) => active + (parentHolds(counts) ? 1 : 0);
+	const used = () => occupiedBy(parentCounts());
 
 	const drain = () => {
 		const parked = waiters.splice(0, waiters.length);
@@ -139,11 +142,15 @@ export function createParallelismGate(
 	function acquire(): Promise<GateAcquire> {
 		return new Promise((resolve) => {
 			const tryAcquire = () => {
-				if (used() < capacity()) {
+				// One snapshot per attempt: whether the parent counts is a
+				// single fact for this decision, so a settings flip between the
+				// admit check and the yield check cannot make them disagree.
+				const counts = parentCounts();
+				if (occupiedBy(counts) < capacity()) {
 					resolve(admit());
 					return;
 				}
-				if (parentOccupies()) {
+				if (parentHolds(counts)) {
 					parentYielded = true;
 					active += 1;
 					let released = false;

@@ -291,6 +291,41 @@ test("gate: flipping parentCounts mid-session moves the parent's slot in and out
   assert.equal(gate.used(), 0, "an idle parent holds none");
 });
 
+test("gate: a yield survives a flip to non-counting — the release still resolves resume, and a parked dispatch goes first", async () => {
+  let counts = true;
+  const gate = createParallelismGate(() => 2, () => counts);
+  gate.setParentActive(true);
+  const a = (await gate.acquire()).release;
+  const yielding = await gate.acquire();
+  let resumed = false;
+  yielding.resume.then(() => {
+    resumed = true;
+  });
+  await flush();
+  assert.equal(resumed, false, "the yielding dispatch keeps the parent paused");
+  // The parent stops counting while the yield is pending.
+  counts = false;
+  let parkedStarted = false;
+  const parked = gate.acquire().then((acq) => {
+    parkedStarted = true;
+    return acq;
+  });
+  await flush();
+  assert.equal(parkedStarted, false, "two children hold the cap; the dispatch parks");
+  a();
+  await flush();
+  assert.equal(parkedStarted, true, "the freed slot goes to the parked dispatch first");
+  assert.equal(resumed, false, "the parent stays paused while the slot is taken");
+  const parkedAcq = await parked;
+  parkedAcq.release();
+  await flush();
+  assert.equal(resumed, true, "with no waiters left, the release resumes the parent");
+  yielding.release();
+});
+
+// Wired exactly as index.ts wires it (capacity from the session cap,
+// parentCounts from the settings toggle). If the real wiring drifts, this
+// test must drift with it.
 test("composition: the index.ts wiring — with the toggle on an active parent holds no slot; off, it counts again", async () => {
   const dir = makeAgentDir();
   const settings = path.join(dir, "settings.json");

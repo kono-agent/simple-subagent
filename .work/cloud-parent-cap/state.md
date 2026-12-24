@@ -30,9 +30,16 @@ Brief: `docs/superpowers/specs/2026-12-24-cloud-parent-cap-design.md`
 - [x] index.ts wiring
 - [x] Command notify clause
 - [x] README governance update
-- [x] Tests (gate, toggle read, composition, command) — 6 new
-- [x] Full suite green (117/117)
-- [ ] Review pass
+- [x] Tests (gate, toggle read, composition, command, yield-flip) — 7 new
+- [x] Full suite green (118/118)
+- [x] Review pass — independent reviewer: ship; findings adjudicated:
+  - minor: yield-survives-a-flip test added (parked-first + resume
+    resolution pinned).
+  - nit: one `parentCounts()` snapshot per acquire attempt — whether the
+    parent holds a slot is one fact per decision; `parentHolds`/`occupiedBy`
+    share one formula.
+  - nit: composition test pinned to index.ts wiring by comment.
+  - nit: EOF newline added to subagents-command.ts.
 - [ ] Owner approval → merge to main, remove worktree
 
 ## Notes
