@@ -1,0 +1,42 @@
+# Feature state: cloud-parent cap exemption
+
+Branch: `cloud-parent-cap` (worktree `.worktrees/cloud-parent-cap`)
+Brief: `docs/superpowers/specs/2026-12-24-cloud-parent-cap-design.md`
+
+## Decision record
+
+- Owner (2026-12-24): one cloud parent dispatches local subagents; a
+  `settings.json` toggle (`subagentCloudParent`) is the sole source of
+  truth for "parent is cloud"; when on, the cap does not count the parent.
+- Owner approved the brief (2026-12-24), including the builder judgment
+  calls: key name `subagentCloudParent`, notify clause in
+  `/parallel-subagents`, fail-closed-to-off on corrupt settings, and
+  parking (not erroring) a dispatch that finds the cap full.
+
+## Design summary
+
+- `readCloudParent()` in `agent-config.ts`: strict `=== true`, else false.
+- `createParallelismGate(capacity, parentCounts = () => true)`: `used()`
+  and the yield branch consult `parentCounts()`; toggle on → parent holds
+  no slot, full cap parks dispatches.
+- `index.ts` wires `parentCounts: () => !readCloudParent()`.
+- Command notifies gain a children-only clause when the toggle is on.
+
+## Progress
+
+- [x] Brief written and approved
+- [x] `readCloudParent()` in agent-config.ts
+- [x] Gate `parentCounts` parameter
+- [x] index.ts wiring
+- [x] Command notify clause
+- [x] README governance update
+- [x] Tests (gate, toggle read, composition, command) — 6 new
+- [x] Full suite green (117/117)
+- [ ] Review pass
+- [ ] Owner approval → merge to main, remove worktree
+
+## Notes
+
+- Pre-refactor suite baseline: 111 tests green before any edit.
+- `createParallelismGate`'s second parameter is optional (default
+  `() => true`); existing call sites in the other suites are untouched.
