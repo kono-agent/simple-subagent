@@ -164,8 +164,12 @@ test("writeCloudParent: refuses an unparsable or non-object settings.json and le
   assert.equal(fs.readFileSync(settings, "utf8"), "{ oops", "untouched");
   fs.writeFileSync(settings, "[1, 2]");
   written = writeCloudParent(true);
-  assert.equal(written.ok, false, "non-object");
+  assert.equal(written.ok, false, "array");
   assert.equal(fs.readFileSync(settings, "utf8"), "[1, 2]", "untouched");
+  fs.writeFileSync(settings, "42");
+  written = writeCloudParent(true);
+  assert.equal(written.ok, false, "primitive");
+  assert.equal(fs.readFileSync(settings, "utf8"), "42", "untouched");
   assert.equal(readCloudParent(), false, "still off");
 });
 
