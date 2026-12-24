@@ -55,10 +55,11 @@ collect it with `subagent_wait` instead.
 current-session override and a persisted default (written to
 `<agent dir>/subagents.json`). A third menu item toggles the session's default
 dispatch mode between foreground and background: with it on, an omitted
-`background` argument dispatches in the background. The toggle is
-session-scoped and not persisted. When the `subagentCloudParent` toggle
-(see Governance) is on, the notices note that the cap counts subagents
-only.
+`background` argument dispatches in the background; that toggle is
+session-scoped and not persisted. A fourth menu item toggles
+`subagentCloudParent` itself, writing it to the agent dir's `settings.json`
+(persisted, every session). When the cloud-parent toggle is on, the notices
+note that the cap counts subagents only.
 
 ## Governance
 
@@ -76,6 +77,9 @@ only.
   of truth for cloud-ness; nothing is inferred from the provider or the
   model. Anything other than a literal `true` — a missing key, `false`, or
   an unparsable file — counts the parent, the default behavior.
+  `/parallel-subagents` toggles it as well (its fourth menu item); the
+  command merges into `settings.json` and refuses, naming the file and
+  changing nothing, when the file cannot be merged.
 - **Nested-pi guard.** A `pi -p` / `pi --print` run issued through `bash` is
   blocked and pointed back at the `subagent` tool. In a session without the
   subagent tool (a child, or one whose dispatch tools were excluded), the

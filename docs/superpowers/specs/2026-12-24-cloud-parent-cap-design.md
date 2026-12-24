@@ -120,3 +120,19 @@ All offline; the existing suite must stay green.
   `*.test.mjs` convention (gate + toggle tests in
   `subagent-parallelism.test.mjs`, which owns the gate and the fixture
   agent dir).
+
+## Follow-up (2026-12-24): the toggle on the settings command
+
+The owner asked for the toggle on the extension's settings command.
+`/parallel-subagents` gained a fourth menu item — "Treat the parent
+session as cloud (current: on/off)" — that flips `subagentCloudParent`
+through a new `writeCloudParent()` in `agent-config.ts`. The write merges
+into the existing `settings.json` (pi's keys survive; pi merge-preserves
+unknown keys on its own writes) and refuses — naming the file, changing
+nothing — when the file is unparsable, a non-object JSON value, or an
+array (a spread would turn indices into keys). settings.json remains the
+sole source of truth; the command is a surface for it, not a second state.
+No `gate.wake()` after the flip: a parked dispatch can never become
+admissible by a toggle flip alone (a full cap with a counting parent
+yields rather than parks), and the gate reads the toggle live at every
+attempt.
