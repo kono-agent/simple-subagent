@@ -115,7 +115,7 @@ export function publishFooterStatus(ctx: ExtensionToolContext | undefined): void
 }
 
 export interface SubagentDetails {
-	/** Set only on a background dispatch ack. */
+	/** The child's dispatch id; set on dispatch acks and foreground results. */
 	id?: string;
 	/** True while the subagent is still running (partial results). */
 	running?: boolean;

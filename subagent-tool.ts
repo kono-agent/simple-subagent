@@ -144,7 +144,7 @@ export function createSubagentTool(
 				if (background) {
 					if (await abortRace(signal, gateResume)) {
 						registry.kill(handle.id);
-						throw new Error("Subagent aborted: the turn was cancelled and the background subagent was killed.");
+						throw new Error(`Subagent ${handle.id} aborted: the turn was cancelled and the background subagent was killed.`);
 					}
 					return {
 						content: [
@@ -328,7 +328,7 @@ export function createSubagentTool(
 				// semantics as the blocking path.
 				if (await abortRace(signal, resume)) {
 					registry.kill(handle.id);
-					throw new Error("Subagent aborted: the turn was cancelled and the background subagent was killed.");
+					throw new Error(`Subagent ${handle.id} aborted: the turn was cancelled and the background subagent was killed.`);
 				}
 				return withOverrideNote(
 					{

@@ -27,6 +27,11 @@ function runAsFakeChild() {
 		process.stderr.write("child blew up\n");
 		process.exit(1);
 	}
+	if (process.env.FAKE_SUBAGENT_CHILD_HANG) {
+		// A ref'd timer keeps the child alive so the test can abort mid-run.
+		setInterval(() => {}, 60_000);
+		return;
+	}
 	process.stdout.write(
 		JSON.stringify({
 			type: "message_end",
@@ -232,5 +237,23 @@ test("subagent: a failed foreground dispatch names the child id", async () => {
 		assert.ok(result.content[0].text.includes(result.details.id), "the failure text names the child id");
 	} finally {
 		delete process.env.FAKE_SUBAGENT_CHILD_FAIL;
+	}
+});
+
+test("subagent: an aborted foreground run names the child id", async () => {
+	process.env.FAKE_SUBAGENT_CHILD_HANG = "1";
+	try {
+		const gate = createParallelismGate(() => 1);
+		gate.setParentActive(true);
+		const tool = createSubagentTool(gate, createRegistry(), createDispatchMode());
+		const ctrl = new AbortController();
+		const p = tool.execute("call-a", { prompt: "say hi" }, ctrl.signal, undefined, makeCtx());
+		setTimeout(() => ctrl.abort(), 200);
+		await assert.rejects(p, (err) => {
+			assert.match(err.message, /Subagent sub-1-\d+ aborted/, "the abort throw names the child id");
+			return true;
+		});
+	} finally {
+		delete process.env.FAKE_SUBAGENT_CHILD_HANG;
 	}
 });
