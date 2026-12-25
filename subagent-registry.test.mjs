@@ -36,14 +36,14 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
 // records the AbortSignal it was handed.
 function fakeRun() {
   const calls = [];
-  const run = (prompt, cwd, childArgs, signal) => {
+  const run = (prompt, cwd, childArgs, signal, onUpdate, ctx, onSessionId, id) => {
     let resolve;
     let reject;
     const promise = new Promise((res, rej) => {
       resolve = res;
       reject = rej;
     });
-    calls.push({ prompt, cwd, childArgs, signal, promise, resolve, reject });
+    calls.push({ prompt, cwd, childArgs, signal, id, promise, resolve, reject });
     return promise;
   };
   return { run, calls };
@@ -76,6 +76,20 @@ test("wait(id) returns the child's result once it settles", async () => {
   calls[0].resolve(result);
   const waited = await registry.wait(handle.id);
   assert.equal(waited, result, "wait returns the child's full result");
+});
+
+test("the run function receives the dispatch id (launch and resume re-arm)", async () => {
+  const { run, calls } = fakeRun();
+  const registry = createRegistry(run);
+  const handle = registry.launch("p", "/cwd", [], () => {}, undefined, undefined);
+  assert.equal(calls[0].id, handle.id, "launch hands the child id to the run function");
+  registry.setSessionId(handle.id, "sess-1");
+  calls[0].resolve(okResult("done"));
+  await flush();
+  registry.resume(handle.id, "follow-up", () => {}, undefined, undefined);
+  assert.equal(calls.length, 2, "the resume re-armed the run");
+  assert.equal(calls[1].id, handle.id, "the re-armed run keeps the same id");
+  assert.deepEqual(calls[1].childArgs, ["--session", "sess-1"], "the re-armed run resumes the session");
 });
 
 test("settle releases the gate slot and wakes a parked dispatch", async () => {

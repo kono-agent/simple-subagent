@@ -23,6 +23,10 @@ function runAsFakeChild() {
 			cwd: "/tmp",
 		}) + "\n",
 	);
+	if (process.env.FAKE_SUBAGENT_CHILD_FAIL) {
+		process.stderr.write("child blew up\n");
+		process.exit(1);
+	}
 	process.stdout.write(
 		JSON.stringify({
 			type: "message_end",
@@ -84,6 +88,7 @@ test("subagent: a foreground dispatch returns when the child finishes at cap 1",
 	assert.equal(result.details.exitCode, 0, "the child exited 0");
 	assert.equal(result.details.sessionId, "sess-abc", "the child's session id is captured");
 	assert.ok(typeof result.details.id === "string" && result.details.id.length > 0, "the foreground result carries an id");
+	assert.ok(result.content[0].text.includes(result.details.id), "the foreground result text names the child id");
 	assert.equal(gate.used(), 1, "after release the parent holds its slot again");
 });
 test("subagent: a foreground resume wires abort to kill", async () => {
@@ -213,4 +218,19 @@ test("subagent: resume with explicit background false overrides a background def
 
 	const result = await tool.execute("c3", { prompt: "go", resume: "sub-1", background: false }, undefined, undefined, makeCtx());
 	assert.equal(result.content[0].text, "x", "the explicit false blocks for the resumed result");
+});
+
+test("subagent: a failed foreground dispatch names the child id", async () => {
+	process.env.FAKE_SUBAGENT_CHILD_FAIL = "1";
+	try {
+		const gate = createParallelismGate(() => 1);
+		gate.setParentActive(true);
+		const tool = createSubagentTool(gate, createRegistry(), createDispatchMode());
+		const result = await tool.execute("call-f", { prompt: "say hi" }, undefined, undefined, makeCtx());
+		assert.equal(result.isError, true, "a failing child is an error result");
+		assert.match(result.content[0].text, /failed/);
+		assert.ok(result.content[0].text.includes(result.details.id), "the failure text names the child id");
+	} finally {
+		delete process.env.FAKE_SUBAGENT_CHILD_FAIL;
+	}
 });

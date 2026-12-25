@@ -37,6 +37,8 @@ Run a subagent. Parameters:
 | `background` | boolean | True returns immediately with the child's id while it runs in the background; collect the result with `subagent_wait`. False blocks until the child finishes; omitted follows the session default (foreground unless `/parallel-subagents` toggled it). |
 | `resume` | string | Resume a stopped subagent by id: relaunches it with its pi session reopened, so it continues with its full history. The prompt is the follow-up task. Cannot be combined with `model`/`thinking`/`tools`; the resumed child reuses its original configuration. Works after a pi restart: dispatch ids persist as session custom entries. |
 
+Every child-run output names its id — the background ack, the foreground result's header, and the failure and abort lines — so any child can be resumed with `resume`.
+
 ### `subagent_wait`
 
 Wait for a background subagent to finish and return its full result. Omit

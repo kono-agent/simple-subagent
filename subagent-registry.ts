@@ -199,6 +199,7 @@ export function createRegistry(
 				entry.sessionId = sid;
 				onSessionId?.(sid);
 			},
+			id,
 		);
 		entry.result.then(
 			(r) => {
@@ -276,7 +277,7 @@ export function createRegistry(
 					startedAt: entry.startedAt,
 				});
 			};
-			entry.result = run(prompt, entry.cwd, childArgs, entry.controller.signal, onUpdate, ctx);
+			entry.result = run(prompt, entry.cwd, childArgs, entry.controller.signal, onUpdate, ctx, undefined, id);
 			entry.result.then(
 				(r) => {
 					entry.status = r.isError ? "failed" : "done";

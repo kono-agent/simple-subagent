@@ -186,7 +186,8 @@ export async function runSubagent(
 	signal: AbortSignal | undefined,
 	onUpdate: AgentToolUpdateCallback<SubagentDetails> | undefined,
 	ctx: ExtensionToolContext | undefined,
-	onSessionId?: (sessionId: string) => void,
+	onSessionId: ((sessionId: string) => void) | undefined,
+	id: string,
 ): Promise<AgentToolResult<SubagentDetails>> {
 	const startedAt = Date.now();
 	const assistantMessages: AssistantMsg[] = [];
@@ -293,7 +294,7 @@ export async function runSubagent(
 		});
 
 		if (wasAborted || signal?.aborted) {
-			throw new Error("Subagent aborted: the turn was cancelled and the subagent was killed.");
+			throw new Error(`Subagent ${id} aborted: the turn was cancelled and the subagent was killed.`);
 		}
 
 		const turns = assistantMessages.length;
@@ -325,7 +326,7 @@ export async function runSubagent(
 
 		if (spawnError) {
 			return {
-				content: [{ type: "text", text: `Failed to start subagent: ${spawnError.message}` }],
+				content: [{ type: "text", text: `Failed to start subagent ${id}: ${spawnError.message}` }],
 				details,
 				isError: true,
 				usage,
@@ -337,7 +338,7 @@ export async function runSubagent(
 				content: [
 					{
 						type: "text",
-						text: `Subagent failed (exit ${exitCode}, ${seconds}s, ${turns} turns):\n${problem}`,
+						text: `Subagent ${id} failed (exit ${exitCode}, ${seconds}s, ${turns} turns):\n${problem}`,
 					},
 				],
 				details,
@@ -345,7 +346,7 @@ export async function runSubagent(
 				usage,
 			};
 		}
-		const header = `Subagent completed in ${seconds}s (${turns} turns, exit 0).`;
+		const header = `Subagent ${id} completed in ${seconds}s (${turns} turns, exit 0).`;
 		return {
 			content: [{ type: "text", text: fullOutput ? `${header}\n\n${output}` : `${header}\n\n(no output)` }],
 			details,
