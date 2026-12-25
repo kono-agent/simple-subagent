@@ -80,4 +80,4 @@ is fixed — this feature is exactly about that contract.
     their acks) — corrected in this file; the fix made it moot.
   - nit: historical plan doc describes the old 7-param signature — left as
     is (historical).
-- [ ] Owner approval → merge to main, remove worktree
+- [x] Owner approval (2026-12-25, "merge") → merge to main, remove worktree
