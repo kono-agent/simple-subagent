@@ -50,9 +50,10 @@ id is now self-evident in the result).
 ## Progress
 
 - [x] Brief written
-- [ ] `child-run.ts`: id parameter + four result surfaces
-- [ ] `subagent-registry.ts`: pass the id at both run call sites (launch, resume re-arm)
-- [ ] Tests: foreground result text names the id; failure path names the id; registry hands the id to `run` (launch + resume)
-- [ ] README sentence
-- [ ] Full offline suite green
+- [x] `child-run.ts`: id parameter + four result surfaces
+- [x] `subagent-registry.ts`: pass the id at both run call sites (launch, resume re-arm)
+- [x] Tests: foreground result text names the id; failure path names the id;
+      registry hands the id to `run` (launch + resume) — suite 148/148 green
+      (main baseline 146)
+- [x] README sentence
 - [ ] Review pass; owner approval → merge
